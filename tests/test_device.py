@@ -140,6 +140,32 @@ class TestSesame5Device(unittest.IsolatedAsyncioTestCase):
             # BUT last_unlock_history STILL preserves the fingerprint unlock!
             self.assertEqual(self.device.last_unlock_history.description_zh, "门外指纹解锁")
 
+    async def test_click_sends_plain_click_item_code(self):
+        with patch.object(self.device, "send_command", new_callable=AsyncMock) as mock_cmd:
+            mock_cmd.return_value = (ResultCode.SUCCESS, b"")
+            await self.device.click()
+            mock_cmd.assert_called_once()
+            item_code_arg = mock_cmd.call_args.args[0]
+            self.assertEqual(item_code_arg, ItemCode.CLICK)
+
+    async def test_click_with_index_sends_run_script_item_code(self):
+        with patch.object(self.device, "send_command", new_callable=AsyncMock) as mock_cmd:
+            mock_cmd.return_value = (ResultCode.SUCCESS, b"")
+            await self.device.click(index=3)
+            mock_cmd.assert_called_once()
+            item_code_arg = mock_cmd.call_args.args[0]
+            self.assertEqual(item_code_arg, ItemCode.RUN_SCRIPT_3)
+
+    async def test_click_with_out_of_range_index_raises(self):
+        with self.assertRaises(ValueError):
+            await self.device.click(index=10)
+
+    async def test_click_failure_result_raises(self):
+        with patch.object(self.device, "send_command", new_callable=AsyncMock) as mock_cmd:
+            mock_cmd.return_value = (ResultCode.BUSY, b"")
+            with self.assertRaises(RuntimeError):
+                await self.device.click()
+
     async def test_lifecycle_disconnect_and_history_clean(self):
         """Test disconnect and history calls do not raise NameError or create lingering tasks."""
         # 1. request_history returns None (empty / failure)

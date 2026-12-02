@@ -195,6 +195,24 @@
           "description": "キーパッドの Bluetooth MAC アドレス（任意）。"
         }
       }
+    },
+    "click": {
+      "name": "Bot をクリック",
+      "description": "Sesame Bot（Bot 2 / Bot 3）のクリックを実行します。index を指定すると、単純なクリックの代わりに指定したスクリプトスロットを実行します。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "対象の Bot デバイス（任意）。"
+        },
+        "address": {
+          "name": "Bluetooth MAC アドレス",
+          "description": "Bot の Bluetooth MAC アドレス（任意）。"
+        },
+        "index": {
+          "name": "スクリプトスロット番号",
+          "description": "Sesame アプリで設定した、実行するスクリプトスロットの番号（0〜9）。空欄の場合は単純なクリックを実行します。"
+        }
+      }
     }
   },
   "selector": {

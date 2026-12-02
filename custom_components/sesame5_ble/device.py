@@ -613,6 +613,30 @@ class Sesame5Device:
         if result != ResultCode.SUCCESS:
             raise RuntimeError(f"Unlock command failed: {result.name}")
 
+    async def click(self, tag: str | None = None, index: int | None = None) -> None:
+        """Send a Bot click command.
+
+        If `index` (0-9) is given, triggers the pre-programmed script stored in that
+        slot on the Bot instead of a plain single click.
+        """
+        history = create_history_tag(tag or self._history_tag)
+        if index is None:
+            item_code = ItemCode.CLICK
+            LOGGER.info("[%s] Sending CLICK command (tag: %s)", self._address, tag or self._history_tag)
+        else:
+            if not 0 <= index <= 9:
+                raise ValueError("Bot script index must be between 0 and 9")
+            item_code = ItemCode(ItemCode.RUN_SCRIPT_0.value + index)
+            LOGGER.info(
+                "[%s] Sending RUN_SCRIPT command (index: %d, tag: %s)",
+                self._address,
+                index,
+                tag or self._history_tag,
+            )
+        result, _ = await self.send_command(item_code, history, is_encrypted=True)
+        if result != ResultCode.SUCCESS:
+            raise RuntimeError(f"Click command failed: {result.name}")
+
     async def toggle(self, tag: str | None = None) -> None:
         """Toggle lock state based on current mechanical position."""
         if self._mech_status is not None and self._mech_status.is_in_lock_range:

@@ -403,6 +403,16 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
         finally:
             self._schedule_power_saving_disconnect()
 
+    async def click(self, tag: str | None = None, index: int | None = None) -> None:
+        """Trigger a Bot click, optionally running a specific script slot (0-9)."""
+        if self.read_only:
+            raise HomeAssistantError("Sesame 当前处于只读模式，已禁止远程点击操作。如需操作，请在集成选项中关闭只读模式。")
+        try:
+            await self._ensure_connected()
+            await self._device.click(tag or self.history_tag, index=index)
+        finally:
+            self._schedule_power_saving_disconnect()
+
     async def async_add_passcode(
         self,
         passcode: str,
