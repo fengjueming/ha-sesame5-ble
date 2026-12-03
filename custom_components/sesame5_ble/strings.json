@@ -314,10 +314,10 @@
       "message": "Please provide either a passcode name (name) or PIN digits (passcode) to delete."
     },
     "passcode_missing_id": {
-      "message": "Passcode '{name}' is missing its internal identifier and cannot be deleted."
+      "message": "Passcode {name} is missing its internal identifier and cannot be deleted."
     },
     "passcode_not_found": {
-      "message": "No passcode record found matching name '{name}'."
+      "message": "No passcode record found matching name {name}."
     },
     "target_not_keypad": {
       "message": "Target device is not a Sesame keypad/touch device."

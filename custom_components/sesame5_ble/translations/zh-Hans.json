@@ -314,10 +314,10 @@
       "message": "请提供要删除的密码名称 (name) 或密码数字 (passcode)。"
     },
     "passcode_missing_id": {
-      "message": "密码 '{name}' 缺少内部标识，无法删除。"
+      "message": "密码 {name} 缺少内部标识，无法删除。"
     },
     "passcode_not_found": {
-      "message": "未找到名称为 '{name}' 的密码记录。"
+      "message": "未找到名称为 {name} 的密码记录。"
     },
     "target_not_keypad": {
       "message": "目标设备不是 Sesame 密码键盘 / Touch 设备。"

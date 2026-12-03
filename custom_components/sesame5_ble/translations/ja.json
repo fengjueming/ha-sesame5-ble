@@ -314,10 +314,10 @@
       "message": "削除する暗証番号名（name）または暗証番号（passcode）を指定してください。"
     },
     "passcode_missing_id": {
-      "message": "暗証番号 '{name}' に内部識別子がないため削除できません。"
+      "message": "暗証番号 {name} に内部識別子がないため削除できません。"
     },
     "passcode_not_found": {
-      "message": "'{name}' に一致する暗証番号が見つかりません。"
+      "message": "{name} に一致する暗証番号が見つかりません。"
     },
     "target_not_keypad": {
       "message": "指定されたデバイスは Sesame キーパッド / Touch デバイスではありません。"

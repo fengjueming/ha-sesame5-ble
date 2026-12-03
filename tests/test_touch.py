@@ -268,7 +268,9 @@ class TestSesameTouch(unittest.IsolatedAsyncioTestCase):
                 "keypad_not_found",
             ):
                 self.assertIn(exc_key, excs, f"Missing exception '{exc_key}' in {name}")
-                self.assertTrue(excs[exc_key].get("message"), f"Empty message for '{exc_key}' in {name}")
+                msg = excs[exc_key].get("message", "")
+                self.assertTrue(msg, f"Empty message for '{exc_key}' in {name}")
+                self.assertNotIn("'{", msg, f"Hassfest disallows single-quoted placeholders in {exc_key} ({name})")
 
     async def test_operation_sensors_state_restoration(self):
         """Test sensors restore last state on HA restart when live data is not yet available."""
