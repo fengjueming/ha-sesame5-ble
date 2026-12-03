@@ -2,7 +2,7 @@
 # Portions based on ha-sesame-ble (Copyright (c) 2026 ngoc-minh-do) and gomalock (Copyright (c) 2026 meronepy).
 # Licensed under the MIT License. See LICENSE and NOTICE in the repository root for details.
 
-"""Sesame 5 BLE Device — connection, OS3 authentication, and lock/unlock operations."""
+"""Sesame 5 BLE Device - connection, OS3 authentication, and lock/unlock operations."""
 
 from __future__ import annotations
 
@@ -16,9 +16,12 @@ from bleak_retry_connector import establish_connection
 from homeassistant.components.bluetooth import async_ble_device_from_address
 
 from .const import (
+    BOT_MODELS,
     COMMAND_TIMEOUT,
     CONNECT_TIMEOUT,
     DEFAULT_HISTORY_TAG,
+    DOMAIN,
+    EMPTY_CREDENTIAL_GRACE_TIMEOUT,
     INITIAL_TOKEN_TIMEOUT,
     LOGIN_TIMEOUT,
     RX_UUID,
@@ -52,6 +55,21 @@ STATE_DISCONNECTED = "disconnected"
 STATE_CONNECTING = "connecting"
 STATE_LOGIN = "login"
 STATE_READY = "ready"
+
+
+def _get_shared_connect_lock(hass: Any) -> asyncio.Lock | None:
+    """Return a shared per-hass lock to serialize concurrent BLE GATT connections."""
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return None
+    domain_data = data.setdefault(DOMAIN, {})
+    if not isinstance(domain_data, dict):
+        return None
+    lock = domain_data.get("ble_connect_lock")
+    if not isinstance(lock, asyncio.Lock):
+        lock = asyncio.Lock()
+        domain_data["ble_connect_lock"] = lock
+    return lock
 
 
 class Sesame5Device:
@@ -92,15 +110,22 @@ class Sesame5Device:
         self._callbacks: list[Callable[[], None]] = []
         self._lock = asyncio.Lock()
         self._connect_lock = asyncio.Lock()
+        self._tx_lock = asyncio.Lock()
+        self._credential_lock = asyncio.Lock()
+        self._connect_epoch = 0
         self._is_notifying = False
         self._decrypt_failure_count = 0
         self._history_in_progress = False
+        self._credentials_in_progress = False
         self._background_tasks: set[asyncio.Task[Any]] = set()
 
         self._initial_token_received = asyncio.Event()
         self._logged_in = asyncio.Event()
+        self._passcodes_started = asyncio.Event()
         self._passcodes_received = asyncio.Event()
+        self._fingerprints_started = asyncio.Event()
         self._fingerprints_received = asyncio.Event()
+        self._cards_started = asyncio.Event()
         self._cards_received = asyncio.Event()
         self._command_response_futures: dict[int, asyncio.Future[tuple[ResultCode, bytes]]] = {}
 
@@ -134,12 +159,23 @@ class Sesame5Device:
         return False
 
     @property
+    def is_bot(self) -> bool:
+        if self._model_id is not None and self._model_id in BOT_MODELS:
+            return True
+        return False
+
+    @property
     def is_connected(self) -> bool:
         return self._client is not None and self._client.is_connected
 
     @property
     def is_ready(self) -> bool:
         return self._state == STATE_READY and self.is_connected
+
+    @property
+    def is_syncing(self) -> bool:
+        """Return True while background history or credential sync is active."""
+        return self._history_in_progress or self._credentials_in_progress
 
     @property
     def mech_status(self) -> Sesame5MechStatus | None:
@@ -229,58 +265,89 @@ class Sesame5Device:
             if self.is_connected and self._session_token is not None:
                 return
 
-            self._state = STATE_CONNECTING
-            self._initial_token_received.clear()
-            self._logged_in.clear()
-            self._session_token = None
-            self._cipher = None
-            self._rx_buffer = BleFrameReceiver()
-            self._decrypt_failure_count = 0
+            shared_lock = _get_shared_connect_lock(self._hass)
+            acquired_shared = False
+            if shared_lock is not None:
+                try:
+                    await asyncio.wait_for(shared_lock.acquire(), timeout=30.0)
+                    acquired_shared = True
+                except asyncio.TimeoutError:
+                    LOGGER.debug(
+                        "[%s] Shared BLE connect lock busy for >30s; proceeding concurrently",
+                        self._address,
+                    )
 
-            LOGGER.debug("[%s] Connecting to Sesame 5 BLE", self._address)
-            ble_device = async_ble_device_from_address(self._hass, self._address, connectable=True)
-
-            self._client = await establish_connection(
-                BleakClient,
-                ble_device or self._address,
-                self._address,
-                disconnected_callback=self._on_disconnect,
-                max_attempts=3,
-            )
-
-            LOGGER.debug("[%s] Connected to GATT server, discovering services", self._address)
-            for service in self._client.services:
-                if service.uuid.lower() == SERVICE_UUID.lower():
-                    self._tx_char = service.get_characteristic(TX_UUID)
-                    rx_char = service.get_characteristic(RX_UUID)
-                    if not self._tx_char or not rx_char:
-                        raise RuntimeError("Missing Sesame TX/RX characteristic")
-
-                    if not self._is_notifying:
-                        await self._client.start_notify(rx_char, self._on_notify)
-                        self._is_notifying = True
-                        LOGGER.debug("[%s] Subscribed to RX characteristic", self._address)
-                    break
-            else:
-                raise RuntimeError(f"Sesame service {SERVICE_UUID} not found on device")
-
-            # Wait for the lock to publish its 4-byte session token
-            LOGGER.debug("[%s] Waiting for INITIAL session token from device", self._address)
             try:
-                await asyncio.wait_for(
-                    self._initial_token_received.wait(),
-                    timeout=INITIAL_TOKEN_TIMEOUT,
-                )
-            except asyncio.TimeoutError as err:
-                LOGGER.error("[%s] Timed out waiting for INITIAL token", self._address)
-                await self.disconnect()
-                raise TimeoutError("Sesame 5 INITIAL session token timeout") from err
+                await self._connect_gatt()
+            finally:
+                if acquired_shared and shared_lock is not None and shared_lock.locked():
+                    shared_lock.release()
 
-    def _on_disconnect(self, client: BleakClient) -> None:
-        LOGGER.debug("[%s] BLE transport disconnected", self._address)
+    async def _connect_gatt(self) -> None:
+        """Perform actual BLE GATT connection, service discovery, and token wait."""
+        epoch = self._connect_epoch
+        self._state = STATE_CONNECTING
+        self._initial_token_received.clear()
+        self._logged_in.clear()
+        self._session_token = None
+        self._cipher = None
+        self._rx_buffer = BleFrameReceiver()
+        self._decrypt_failure_count = 0
+
+        LOGGER.debug("[%s] Connecting to Sesame 5 BLE", self._address)
+        ble_device = async_ble_device_from_address(self._hass, self._address, connectable=True)
+
+        client = await establish_connection(
+            BleakClient,
+            ble_device or self._address,
+            self._address,
+            disconnected_callback=self._on_disconnect,
+            max_attempts=3,
+        )
+        if epoch != self._connect_epoch:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+            raise asyncio.CancelledError("BLE connection cancelled by disconnect")
+        self._client = client
+
+        LOGGER.debug("[%s] Connected to GATT server, discovering services", self._address)
+        for service in self._client.services:
+            if service.uuid.lower() == SERVICE_UUID.lower():
+                self._tx_char = service.get_characteristic(TX_UUID)
+                rx_char = service.get_characteristic(RX_UUID)
+                if not self._tx_char or not rx_char:
+                    raise RuntimeError("Missing Sesame TX/RX characteristic")
+
+                if not self._is_notifying:
+                    await self._client.start_notify(rx_char, self._on_notify)
+                    self._is_notifying = True
+                    LOGGER.debug("[%s] Subscribed to RX characteristic", self._address)
+                break
+        else:
+            raise RuntimeError(f"Sesame service {SERVICE_UUID} not found on device")
+
+        # Wait for the lock to publish its 4-byte session token
+        LOGGER.debug("[%s] Waiting for INITIAL session token from device", self._address)
+        try:
+            await asyncio.wait_for(
+                self._initial_token_received.wait(),
+                timeout=INITIAL_TOKEN_TIMEOUT,
+            )
+        except asyncio.TimeoutError as err:
+            LOGGER.error("[%s] Timed out waiting for INITIAL token", self._address)
+            await self.disconnect()
+            raise TimeoutError("Sesame 5 INITIAL session token timeout") from err
+
+    def _reset_session_state(self) -> None:
+        """Reset transient BLE transport and session state."""
         self._state = STATE_DISCONNECTED
         self._logged_in.clear()
         self._initial_token_received.clear()
+        self._passcodes_started.clear()
+        self._fingerprints_started.clear()
+        self._cards_started.clear()
         self._cipher = None
         self._session_token = None
         self._is_notifying = False
@@ -288,6 +355,12 @@ class Sesame5Device:
         self._rx_buffer = BleFrameReceiver()
         self._decrypt_failure_count = 0
         self._history_in_progress = False
+        self._credentials_in_progress = False
+        self._last_known_locked = None
+
+    def _on_disconnect(self, client: BleakClient) -> None:
+        LOGGER.debug("[%s] BLE transport disconnected", self._address)
+        self._reset_session_state()
 
         # Cancel any pending command futures
         for fut in self._command_response_futures.values():
@@ -340,7 +413,7 @@ class Sesame5Device:
             self._state = STATE_READY
             LOGGER.info("[%s] Sesame 5 authenticated successfully", self._address)
             if self.is_keypad:
-                await self.request_credentials()
+                self._create_task(self.request_credentials())
             else:
                 self._create_task(self.request_history())
 
@@ -465,14 +538,17 @@ class Sesame5Device:
             LOGGER.debug("[%s] Passcode list reception started", self._address)
             self._passcodes = []
             self._passcodes_received.clear()
+            self._passcodes_started.set()
 
         elif item_code == ItemCode.SSM_OS3_PASSCODE_NOTIFY.value:
+            self._passcodes_started.set()
             records = parse_credential_records(pub_data)
             LOGGER.debug("[%s] Received %d passcode records", self._address, len(records))
             self._passcodes.extend(records)
 
         elif item_code == ItemCode.SSM_OS3_PASSCODE_LAST.value:
             LOGGER.debug("[%s] Passcode list reception finished (total %d)", self._address, len(self._passcodes))
+            self._passcodes_started.set()
             self._passcodes_received.set()
             self._notify_update()
 
@@ -485,14 +561,17 @@ class Sesame5Device:
             LOGGER.debug("[%s] Fingerprint list reception started", self._address)
             self._fingerprints = []
             self._fingerprints_received.clear()
+            self._fingerprints_started.set()
 
         elif item_code == ItemCode.FINGERPRINT_NOTIFY.value:
+            self._fingerprints_started.set()
             records = parse_credential_records(pub_data)
             LOGGER.debug("[%s] Received %d fingerprint records", self._address, len(records))
             self._fingerprints.extend(records)
 
         elif item_code == ItemCode.FINGERPRINT_LAST.value:
             LOGGER.debug("[%s] Fingerprint list reception finished (total %d)", self._address, len(self._fingerprints))
+            self._fingerprints_started.set()
             self._fingerprints_received.set()
             self._notify_update()
 
@@ -505,14 +584,17 @@ class Sesame5Device:
             LOGGER.debug("[%s] Card list reception started", self._address)
             self._cards = []
             self._cards_received.clear()
+            self._cards_started.set()
 
         elif item_code == ItemCode.CARD_NOTIFY.value:
+            self._cards_started.set()
             records = parse_credential_records(pub_data)
             LOGGER.debug("[%s] Received %d card records", self._address, len(records))
             self._cards.extend(records)
 
         elif item_code == ItemCode.CARD_LAST.value:
             LOGGER.debug("[%s] Card list reception finished (total %d)", self._address, len(self._cards))
+            self._cards_started.set()
             self._cards_received.set()
             self._notify_update()
 
@@ -527,8 +609,8 @@ class Sesame5Device:
             self._door_open = record.door_open
 
         # 2. Only update lock operation history if it is a genuine lock/unlock operation
-        # Note: 门磁感应门开 has is_lock_operation=False and is excluded from all operation sensors.
-        # 关门自动上锁 has action="lock" and is_lock_operation=True and is included in last_lock & last_operation!
+        # Note: Open Sensor door-open events have is_lock_operation=False and are excluded from operation sensors.
+        # Door-close auto-lock events have action="lock" and is_lock_operation=True, updating last_lock & last_operation.
         if record.is_lock_operation:
             self._history = record
             if record.action == "unlock":
@@ -539,7 +621,7 @@ class Sesame5Device:
             LOGGER.info(
                 "[%s] Lock operation update: %s (action=%s, source=%s, tag=%s, time=%s)",
                 self._address,
-                record.description_zh,
+                record.description,
                 record.action,
                 record.source,
                 record.tag_name or (record.history_tag_type.name if record.history_tag_type else "NONE"),
@@ -549,7 +631,7 @@ class Sesame5Device:
             LOGGER.debug(
                 "[%s] Non-lock event ignored for last_operation: %s (door_open=%s)",
                 self._address,
-                record.description_zh,
+                record.description,
                 record.door_open,
             )
 
@@ -575,27 +657,28 @@ class Sesame5Device:
 
     async def send_command(self, item_code: ItemCode, payload: bytes, is_encrypted: bool = True) -> tuple[ResultCode, bytes]:
         """Transmit command and wait for corresponding response."""
-        if not self.is_ready:
-            raise RuntimeError("Device not ready to receive commands")
+        async with self._tx_lock:
+            if not self.is_ready:
+                raise RuntimeError("Device not ready to receive commands")
 
-        command_bytes = bytes([item_code.value]) + payload
-        if is_encrypted:
-            if self._cipher is None:
-                raise RuntimeError("Cipher not initialized for encrypted command")
-            data_to_send = self._cipher.encrypt(command_bytes)
-        else:
-            data_to_send = command_bytes
+            command_bytes = bytes([item_code.value]) + payload
+            if is_encrypted:
+                if self._cipher is None:
+                    raise RuntimeError("Cipher not initialized for encrypted command")
+                data_to_send = self._cipher.encrypt(command_bytes)
+            else:
+                data_to_send = command_bytes
 
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[tuple[ResultCode, bytes]] = loop.create_future()
-        self._command_response_futures[item_code.value] = future
+            loop = asyncio.get_running_loop()
+            future: asyncio.Future[tuple[ResultCode, bytes]] = loop.create_future()
+            self._command_response_futures[item_code.value] = future
 
-        try:
-            await self._transmit(data_to_send, is_encrypted=is_encrypted)
-            result_code, resp_data = await asyncio.wait_for(future, timeout=COMMAND_TIMEOUT)
-            return result_code, resp_data
-        finally:
-            self._command_response_futures.pop(item_code.value, None)
+            try:
+                await self._transmit(data_to_send, is_encrypted=is_encrypted)
+                result_code, resp_data = await asyncio.wait_for(future, timeout=COMMAND_TIMEOUT)
+                return result_code, resp_data
+            finally:
+                self._command_response_futures.pop(item_code.value, None)
 
     async def lock(self, tag: str | None = None) -> None:
         """Send lock command with history tag."""
@@ -613,26 +696,22 @@ class Sesame5Device:
         if result != ResultCode.SUCCESS:
             raise RuntimeError(f"Unlock command failed: {result.name}")
 
-    async def click(self, tag: str | None = None, index: int | None = None) -> None:
-        """Send a Bot click command.
+    async def click(self, tag: str | None = None, index: int = 0) -> None:
+        """Run one of the Bot's pre-programmed script slots (0-9, default 0).
 
-        If `index` (0-9) is given, triggers the pre-programmed script stored in that
-        slot on the Bot instead of a plain single click.
+        This mirrors the official SDK's Bot click behavior, which runs a script
+        slot rather than sending the legacy plain CLICK item code.
         """
+        if not 0 <= index <= 9:
+            raise ValueError("Bot script index must be between 0 and 9")
         history = create_history_tag(tag or self._history_tag)
-        if index is None:
-            item_code = ItemCode.CLICK
-            LOGGER.info("[%s] Sending CLICK command (tag: %s)", self._address, tag or self._history_tag)
-        else:
-            if not 0 <= index <= 9:
-                raise ValueError("Bot script index must be between 0 and 9")
-            item_code = ItemCode(ItemCode.RUN_SCRIPT_0.value + index)
-            LOGGER.info(
-                "[%s] Sending RUN_SCRIPT command (index: %d, tag: %s)",
-                self._address,
-                index,
-                tag or self._history_tag,
-            )
+        item_code = ItemCode(ItemCode.RUN_SCRIPT_0.value + index)
+        LOGGER.info(
+            "[%s] Sending RUN_SCRIPT command (index: %d, tag: %s)",
+            self._address,
+            index,
+            tag or self._history_tag,
+        )
         result, _ = await self.send_command(item_code, history, is_encrypted=True)
         if result != ResultCode.SUCCESS:
             raise RuntimeError(f"Click command failed: {result.name}")
@@ -667,104 +746,172 @@ class Sesame5Device:
     async def add_passcode(self, passcode: str, name: str = "HA") -> None:
         """Add a passcode to the keypad."""
         payload = format_passcode_add_payload(passcode, name)
-        LOGGER.info("[%s] Adding passcode (name: %s, len: %d)", self._address, name, len(passcode))
-        result, _ = await self.send_command(ItemCode.SSM_OS3_PASSCODE_ADD, payload, is_encrypted=True)
-        if result != ResultCode.SUCCESS:
-            raise RuntimeError(f"Add passcode failed with result: {result.name}")
-        LOGGER.info("[%s] Passcode added successfully (name: %s)", self._address, name)
+        async with self._credential_lock:
+            LOGGER.info("[%s] Adding passcode (name: %s, len: %d)", self._address, name, len(passcode))
+            result, _ = await self.send_command(ItemCode.SSM_OS3_PASSCODE_ADD, payload, is_encrypted=True)
+            if result != ResultCode.SUCCESS:
+                raise RuntimeError(f"Add passcode failed with result: {result.name}")
+            LOGGER.info("[%s] Passcode added successfully (name: %s)", self._address, name)
 
     async def delete_passcode(self, passcode: str) -> None:
         """Delete a passcode from the keypad."""
         payload = format_passcode_delete_payload(passcode)
-        LOGGER.info("[%s] Deleting passcode (len: %d)", self._address, len(passcode))
-        result, _ = await self.send_command(ItemCode.SSM_OS3_PASSCODE_DELETE, payload, is_encrypted=True)
-        if result != ResultCode.SUCCESS:
-            raise RuntimeError(f"Delete passcode failed with result: {result.name}")
-        LOGGER.info("[%s] Passcode deleted successfully", self._address)
+        async with self._credential_lock:
+            LOGGER.info("[%s] Deleting passcode (len: %d)", self._address, len(passcode))
+            result, _ = await self.send_command(ItemCode.SSM_OS3_PASSCODE_DELETE, payload, is_encrypted=True)
+            if result != ResultCode.SUCCESS:
+                raise RuntimeError(f"Delete passcode failed with result: {result.name}")
+            LOGGER.info("[%s] Passcode deleted successfully", self._address)
+
+    async def _fetch_credential_list_unlocked(
+        self,
+        item_code: ItemCode,
+        store_attr: str,
+        started_event: asyncio.Event,
+        received_event: asyncio.Event,
+        label: str,
+        timeout: float = 4.0,
+    ) -> list[dict[str, Any]]:
+        """Fetch a credential list with early return when the list is empty."""
+        if not self.is_ready:
+            raise RuntimeError("Device not ready to receive commands")
+
+        setattr(self, store_attr, [])
+        started_event.clear()
+        received_event.clear()
+        LOGGER.debug("[%s] Requesting %s list from keypad", self._address, label)
+        try:
+            result, _ = await self.send_command(item_code, b"", is_encrypted=True)
+            if result != ResultCode.SUCCESS:
+                LOGGER.debug("[%s] %s returned result %s", self._address, item_code.name, result.name)
+                return list(getattr(self, store_attr))
+
+            # If no *_FIRST/*_NOTIFY arrives quickly after SUCCESS, the list is empty.
+            grace_timeout = min(EMPTY_CREDENTIAL_GRACE_TIMEOUT, timeout)
+            if not started_event.is_set() and not received_event.is_set():
+                try:
+                    await asyncio.wait_for(started_event.wait(), timeout=grace_timeout)
+                except asyncio.TimeoutError:
+                    if not received_event.is_set():
+                        LOGGER.debug(
+                            "[%s] No %s records streamed within %.2fs; treating list as empty",
+                            self._address,
+                            label,
+                            grace_timeout,
+                        )
+                        return list(getattr(self, store_attr))
+
+            if not received_event.is_set():
+                try:
+                    await asyncio.wait_for(received_event.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    LOGGER.debug("[%s] Timeout waiting for %s list, returning current items", self._address, label)
+        except Exception as err:
+            LOGGER.debug("[%s] %s error: %s", self._address, item_code.name, err)
+        return list(getattr(self, store_attr))
 
     async def request_passcodes(self, timeout: float = 4.0) -> list[dict[str, Any]]:
         """Request and return the list of passcodes registered on the device."""
-        if not self.is_ready:
-            raise RuntimeError("Device not ready to receive commands")
-        self._passcodes = []
-        self._passcodes_received.clear()
-        LOGGER.debug("[%s] Requesting passcode list from keypad", self._address)
-        try:
-            await self.send_command(ItemCode.SSM_OS3_PASSCODE_GET, b"", is_encrypted=True)
-            try:
-                await asyncio.wait_for(self._passcodes_received.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                LOGGER.debug("[%s] Timeout waiting for passcode list, returning current items", self._address)
-        except Exception as err:
-            LOGGER.debug("[%s] SSM_OS3_PASSCODE_GET error: %s", self._address, err)
-        return list(self._passcodes)
+        async with self._credential_lock:
+            return await self._fetch_credential_list_unlocked(
+                ItemCode.SSM_OS3_PASSCODE_GET,
+                "_passcodes",
+                self._passcodes_started,
+                self._passcodes_received,
+                "passcode",
+                timeout=timeout,
+            )
 
     async def request_fingerprints(self, timeout: float = 4.0) -> list[dict[str, Any]]:
         """Request and return the list of fingerprints registered on the keypad."""
-        if not self.is_ready:
-            raise RuntimeError("Device not ready to receive commands")
-        self._fingerprints = []
-        self._fingerprints_received.clear()
-        LOGGER.debug("[%s] Requesting fingerprint list from keypad", self._address)
-        try:
-            await self.send_command(ItemCode.FINGERPRINT_GET, b"", is_encrypted=True)
-            try:
-                await asyncio.wait_for(self._fingerprints_received.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                LOGGER.debug("[%s] Timeout waiting for fingerprint list, returning current items", self._address)
-        except Exception as err:
-            LOGGER.debug("[%s] FINGERPRINT_GET error: %s", self._address, err)
-        return list(self._fingerprints)
+        async with self._credential_lock:
+            return await self._fetch_credential_list_unlocked(
+                ItemCode.FINGERPRINT_GET,
+                "_fingerprints",
+                self._fingerprints_started,
+                self._fingerprints_received,
+                "fingerprint",
+                timeout=timeout,
+            )
 
     async def request_cards(self, timeout: float = 4.0) -> list[dict[str, Any]]:
         """Request and return the list of cards registered on the keypad."""
-        if not self.is_ready:
-            raise RuntimeError("Device not ready to receive commands")
-        self._cards = []
-        self._cards_received.clear()
-        LOGGER.debug("[%s] Requesting card list from keypad", self._address)
-        try:
-            await self.send_command(ItemCode.CARD_GET, b"", is_encrypted=True)
-            try:
-                await asyncio.wait_for(self._cards_received.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                LOGGER.debug("[%s] Timeout waiting for card list, returning current items", self._address)
-        except Exception as err:
-            LOGGER.debug("[%s] CARD_GET error: %s", self._address, err)
-        return list(self._cards)
+        async with self._credential_lock:
+            return await self._fetch_credential_list_unlocked(
+                ItemCode.CARD_GET,
+                "_cards",
+                self._cards_started,
+                self._cards_received,
+                "card",
+                timeout=timeout,
+            )
 
     async def request_credentials(self, timeout: float = 4.0) -> None:
         """Query passcodes, fingerprints, and cards from keypad."""
         if not self.is_ready or not self.is_keypad:
             return
 
-        LOGGER.debug("[%s] Refreshing all credentials from keypad", self._address)
+        self._credentials_in_progress = True
         try:
-            await self.request_passcodes(timeout=timeout)
-        except Exception as err:
-            LOGGER.debug("[%s] Failed to fetch passcodes: %s", self._address, err)
+            async with self._credential_lock:
+                if not self.is_ready:
+                    return
+                LOGGER.debug("[%s] Refreshing all credentials from keypad", self._address)
+                for item_code, store_attr, started_ev, recv_ev, label in (
+                    (
+                        ItemCode.SSM_OS3_PASSCODE_GET,
+                        "_passcodes",
+                        self._passcodes_started,
+                        self._passcodes_received,
+                        "passcode",
+                    ),
+                    (
+                        ItemCode.FINGERPRINT_GET,
+                        "_fingerprints",
+                        self._fingerprints_started,
+                        self._fingerprints_received,
+                        "fingerprint",
+                    ),
+                    (
+                        ItemCode.CARD_GET,
+                        "_cards",
+                        self._cards_started,
+                        self._cards_received,
+                        "card",
+                    ),
+                ):
+                    if not self.is_ready:
+                        return
+                    try:
+                        await self._fetch_credential_list_unlocked(
+                            item_code,
+                            store_attr,
+                            started_ev,
+                            recv_ev,
+                            label,
+                            timeout=timeout,
+                        )
+                    except (Exception, asyncio.CancelledError) as err:
+                        if isinstance(err, asyncio.CancelledError):
+                            raise
+                        LOGGER.debug("[%s] Failed to fetch %ss: %s", self._address, label, err)
 
-        try:
-            await self.request_fingerprints(timeout=timeout)
-        except Exception as err:
-            LOGGER.debug("[%s] Failed to fetch fingerprints: %s", self._address, err)
-
-        try:
-            await self.request_cards(timeout=timeout)
-        except Exception as err:
-            LOGGER.debug("[%s] Failed to fetch cards: %s", self._address, err)
-
-        LOGGER.info(
-            "[%s] Keypad credentials loaded: %d passcode(s), %d fingerprint(s), %d card(s)",
-            self._address,
-            len(self._passcodes),
-            len(self._fingerprints),
-            len(self._cards),
-        )
-        self._notify_update()
+                LOGGER.info(
+                    "[%s] Keypad credentials loaded: %d passcode(s), %d fingerprint(s), %d card(s)",
+                    self._address,
+                    len(self._passcodes),
+                    len(self._fingerprints),
+                    len(self._cards),
+                )
+                self._notify_update()
+        except asyncio.CancelledError:
+            LOGGER.debug("[%s] Background credential refresh cancelled", self._address)
+        finally:
+            self._credentials_in_progress = False
 
     async def disconnect(self) -> None:
         """Disconnect GATT client gracefully."""
+        self._connect_epoch += 1
         if self._client and self._client.is_connected:
             if self._is_notifying:
                 try:
@@ -777,21 +924,12 @@ class Sesame5Device:
             except Exception:
                 pass
 
-        self._state = STATE_DISCONNECTED
-        self._logged_in.clear()
-        self._initial_token_received.clear()
-        self._cipher = None
-        self._session_token = None
-        self._is_notifying = False
-        self._client = None
-        self._rx_buffer = BleFrameReceiver()
-        self._decrypt_failure_count = 0
-        self._history_in_progress = False
-        self._last_known_locked = None
+        self._reset_session_state()
 
-        # Cancel any active background tasks
+        # Cancel any active background tasks (avoid cancelling the current task if self-invoked)
+        current = asyncio.current_task()
         for task in list(self._background_tasks):
-            if not task.done():
+            if task is not current and not task.done():
                 task.cancel()
         self._background_tasks.clear()
 

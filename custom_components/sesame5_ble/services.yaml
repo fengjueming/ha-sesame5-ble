@@ -106,7 +106,7 @@ get_passcodes:
 
 click:
   name: Click Bot
-  description: Trigger a Sesame Bot (Bot 2 / Bot 3) click. Optionally run a specific pre-programmed script slot instead of a plain click.
+  description: Run one of a Sesame Bot's (Bot 2 / Bot 3) pre-programmed script slots. Defaults to slot 0 when not specified.
   fields:
     device_id:
       name: Device
@@ -124,8 +124,9 @@ click:
         text:
     index:
       name: Script Slot Index
-      description: "Index (0-9) of the pre-programmed script slot to run, as configured in the Sesame app. Leave empty for a plain single click."
+      description: "Index (0-9) of the pre-programmed script slot to run, as configured in the Sesame app. Defaults to 0."
       required: false
+      default: 0
       example: 0
       selector:
         number:

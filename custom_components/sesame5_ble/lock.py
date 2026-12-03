@@ -106,7 +106,7 @@ class Sesame5BleLock(CoordinatorEntity[Sesame5Coordinator], LockEntity):
         data = self.coordinator.data
         if data and data.history:
             hist = data.history
-            attrs["last_operation_method"] = hist.description_zh
+            attrs["last_operation_method"] = hist.description
             attrs["last_operation_source"] = hist.source
             attrs["last_operation_action"] = hist.action
             attrs["last_operation_time"] = hist.iso_timestamp
@@ -114,11 +114,11 @@ class Sesame5BleLock(CoordinatorEntity[Sesame5Coordinator], LockEntity):
                 attrs["last_operation_tag"] = hist.tag_name
         if data and data.last_unlock_history:
             u_hist = data.last_unlock_history
-            attrs["last_unlock_method"] = u_hist.description_zh
+            attrs["last_unlock_method"] = u_hist.description
             attrs["last_unlock_time"] = u_hist.iso_timestamp
         if data and data.last_lock_history:
             l_hist = data.last_lock_history
-            attrs["last_lock_method"] = l_hist.description_zh
+            attrs["last_lock_method"] = l_hist.description
             attrs["last_lock_time"] = l_hist.iso_timestamp
         return attrs
 

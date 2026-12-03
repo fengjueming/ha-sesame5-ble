@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -61,6 +62,10 @@ from .helpers import Sesame5Advertisement, parse_secret_key_input
 
 LOGGER = logging.getLogger(__name__)
 
+_BLE_ADDRESS_RE = re.compile(
+    r"^([0-9A-Fa-f]{2}([:-])){5}[0-9A-Fa-f]{2}$|^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$"
+)
+
 
 def _scan_sesame5_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Scan and return discovered Sesame 5 BLE devices."""
@@ -99,7 +104,7 @@ def _is_keypad_model(model_id: int | None, model_name: str | None = None) -> boo
         return True
     if model_name:
         name_lower = model_name.lower()
-        if "touch" in name_lower or "keypad" in name_lower or "键盘" in name_lower:
+        if "touch" in name_lower or "keypad" in name_lower:
             return True
     return False
 
@@ -113,7 +118,7 @@ def _is_entry_keypad(entry: config_entries.ConfigEntry) -> bool:
     if _is_keypad_model(model_id, model_name):
         return True
     title = str(getattr(entry, "title", ""))
-    if "touch" in title.lower() or "keypad" in title.lower() or "键盘" in title:
+    if "touch" in title.lower() or "keypad" in title.lower():
         return True
     if isinstance(data, dict) and CONF_LINKED_LOCK in data:
         return True
@@ -275,17 +280,21 @@ class Sesame5ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="bluetooth_not_available")
 
         if user_input is not None:
-            address = user_input[CONF_ADDRESS].strip().upper()
-            await self.async_set_unique_id(address)
-            self._abort_if_unique_id_configured()
+            raw_addr = user_input[CONF_ADDRESS].strip().upper()
+            address = raw_addr.replace("-", ":") if len(raw_addr) == 17 and "-" in raw_addr else raw_addr
+            if not _BLE_ADDRESS_RE.match(address):
+                errors[CONF_ADDRESS] = "invalid_address"
+            else:
+                await self.async_set_unique_id(address)
+                self._abort_if_unique_id_configured()
 
-            self._selected_address = address
-            self._selected_model = user_input.get(CONF_MODEL, "Sesame 5")
-            self._selected_model_id = MODEL_NAME_TO_ID.get(
-                self._selected_model, ProductModel.SESAME_5.value
-            )
-            self._selected_device_id = address
-            return await self.async_step_auth()
+                self._selected_address = address
+                self._selected_model = user_input.get(CONF_MODEL, "Sesame 5")
+                self._selected_model_id = MODEL_NAME_TO_ID.get(
+                    self._selected_model, ProductModel.SESAME_5.value
+                )
+                self._selected_device_id = address
+                return await self.async_step_auth()
 
         schema = vol.Schema(
             {
@@ -342,11 +351,20 @@ class Sesame5ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     await device.authenticate()
                     if device.is_keypad:
                         is_keypad = True
-                except TimeoutError:
+                except (TimeoutError, OSError) as exc:
+                    LOGGER.warning("[%s] Connection failed during setup: %s", address, exc)
                     errors["base"] = "cannot_connect"
                 except Exception as exc:
-                    LOGGER.exception("[%s] Authentication verification failed", address)
-                    errors["base"] = "invalid_auth"
+                    err_text = str(exc).lower()
+                    if any(
+                        token in err_text
+                        for token in ("not found", "not connected", "bleak", "gatt", "session token")
+                    ):
+                        LOGGER.warning("[%s] Bluetooth connection failed during setup: %s", address, exc)
+                        errors["base"] = "cannot_connect"
+                    else:
+                        LOGGER.exception("[%s] Authentication verification failed", address)
+                        errors["base"] = "invalid_auth"
                 finally:
                     await device.disconnect()
 

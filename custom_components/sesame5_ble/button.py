@@ -50,9 +50,8 @@ async def async_setup_entry(
 class Sesame5BleBotButton(CoordinatorEntity[Sesame5Coordinator], ButtonEntity):
     """Representation of a Sesame Bot click button.
 
-    Triggers a plain single click on the Bot. To run a specific pre-programmed
-    script slot (0-9) instead, call the `sesame5_ble.click` service with the
-    `index` field.
+    Runs the Bot's pre-programmed script slot 0. To run a different slot
+    (0-9), call the `sesame5_ble.click` service with the `index` field.
     """
 
     _attr_has_entity_name = True
@@ -68,5 +67,5 @@ class Sesame5BleBotButton(CoordinatorEntity[Sesame5Coordinator], ButtonEntity):
         self._attr_device_info = get_device_info(coordinator, entry)
 
     async def async_press(self) -> None:
-        """Trigger a standard Bot click."""
+        """Run the Bot's script slot 0."""
         await self.coordinator.click()

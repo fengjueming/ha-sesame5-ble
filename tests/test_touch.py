@@ -225,7 +225,9 @@ class TestSesameTouch(unittest.IsolatedAsyncioTestCase):
             with open(path, "r", encoding="utf-8") as f:
                 data[name] = json.load(f)
 
-        # Check selector keys
+        from custom_components.sesame5_ble.helpers import OPERATION_KEYS
+
+        # Check selector keys & state translations parity across strings, en, zh-Hans, ja
         for name, doc in data.items():
             self.assertIn("selector", doc, f"Missing selector section in {name}")
             self.assertIn("connection_mode", doc["selector"], f"Missing connection_mode in {name}")
@@ -236,11 +238,39 @@ class TestSesameTouch(unittest.IsolatedAsyncioTestCase):
             self.assertIn("device_selection", doc["selector"], f"Missing device_selection in {name}")
             self.assertIn("manual", doc["selector"]["device_selection"]["options"], f"Missing manual in {name}")
 
-            # Check no_devices step and bluetooth_not_available abort
+            # Check no_devices step, invalid_address error, and bluetooth_not_available abort
             self.assertIn("no_devices", doc["config"]["step"], f"Missing no_devices step in {name}")
             self.assertIn("manual", doc["config"]["step"]["no_devices"]["menu_options"], f"Missing manual in no_devices in {name}")
             self.assertIn("retry", doc["config"]["step"]["no_devices"]["menu_options"], f"Missing retry in no_devices in {name}")
+            self.assertIn("invalid_address", doc["config"]["error"], f"Missing invalid_address error in {name}")
             self.assertIn("bluetooth_not_available", doc["config"]["abort"], f"Missing bluetooth_not_available abort in {name}")
+
+            # Check all 3 operation sensors have full enum state translations
+            for sensor_key in ("last_operation", "last_unlock_operation", "last_lock_operation"):
+                states = doc["entity"]["sensor"][sensor_key].get("state", {})
+                for op_key in OPERATION_KEYS:
+                    self.assertIn(op_key, states, f"Missing state '{op_key}' in {sensor_key} ({name})")
+
+            # Check translated user-facing exceptions parity
+            excs = doc.get("exceptions", {})
+            for exc_key in (
+                "read_only_lock",
+                "read_only_unlock",
+                "read_only_operation",
+                "read_only_add_passcode",
+                "read_only_delete_passcode",
+                "invalid_duration",
+                "missing_delete_target",
+                "passcode_missing_id",
+                "passcode_not_found",
+                "target_not_keypad",
+                "multiple_keypads_unspecified",
+                "keypad_not_found",
+            ):
+                self.assertIn(exc_key, excs, f"Missing exception '{exc_key}' in {name}")
+                msg = excs[exc_key].get("message", "")
+                self.assertTrue(msg, f"Empty message for '{exc_key}' in {name}")
+                self.assertNotIn("'{", msg, f"Hassfest disallows single-quoted placeholders in {exc_key} ({name})")
 
     async def test_operation_sensors_state_restoration(self):
         """Test sensors restore last state on HA restart when live data is not yet available."""
@@ -258,13 +288,47 @@ class TestSesameTouch(unittest.IsolatedAsyncioTestCase):
 
         sensor = Sesame5LastUnlockOperationSensor(coord, entry)
         mock_last_state = MagicMock()
-        mock_last_state.state = "门外指纹解锁"
+        mock_last_state.state = "fingerprint_unlock"
         mock_last_state.attributes = {"source": "outside"}
         sensor.async_get_last_state = AsyncMock(return_value=mock_last_state)
 
         await sensor.async_added_to_hass()
-        self.assertEqual(sensor.native_value, "门外指纹解锁")
+        self.assertEqual(sensor.native_value, "fingerprint_unlock")
         self.assertEqual(sensor.extra_state_attributes.get("source"), "outside")
+
+        # Unknown legacy/corrupted values must not be restored into ENUM sensor
+        sensor_legacy = Sesame5LastOperationSensor(coord, entry)
+        legacy_state = MagicMock()
+        legacy_state.state = "non_enum_legacy_value"
+        legacy_state.attributes = {}
+        sensor_legacy.async_get_last_state = AsyncMock(return_value=legacy_state)
+        await sensor_legacy.async_added_to_hass()
+        self.assertIsNone(sensor_legacy.native_value)
+
+        # Pre-enum Chinese states from <=v1.1.10 migrate seamlessly via zh-Hans.json / attributes
+        sensor_mig1 = Sesame5LastUnlockOperationSensor(coord, entry)
+        mig1_state = MagicMock()
+        mig1_state.state = "\u95e8\u5185\u624b\u52a8\u89e3\u9501"
+        mig1_state.attributes = {}
+        sensor_mig1.async_get_last_state = AsyncMock(return_value=mig1_state)
+        await sensor_mig1.async_added_to_hass()
+        self.assertEqual(sensor_mig1.native_value, "manual_unlock")
+
+        sensor_mig2 = Sesame5LastUnlockOperationSensor(coord, entry)
+        mig2_state = MagicMock()
+        mig2_state.state = "\u84dd\u7259/App \u89e3\u9501 (HA)"
+        mig2_state.attributes = {}
+        sensor_mig2.async_get_last_state = AsyncMock(return_value=mig2_state)
+        await sensor_mig2.async_added_to_hass()
+        self.assertEqual(sensor_mig2.native_value, "ble_unlock")
+
+        sensor_mig3 = Sesame5LastUnlockOperationSensor(coord, entry)
+        mig3_state = MagicMock()
+        mig3_state.state = "Custom Legacy Label"
+        mig3_state.attributes = {"source": "outside", "action": "unlock", "accessory_type": "FINGERPRINT"}
+        sensor_mig3.async_get_last_state = AsyncMock(return_value=mig3_state)
+        await sensor_mig3.async_added_to_hass()
+        self.assertEqual(sensor_mig3.native_value, "fingerprint_unlock")
 
 
 class TestCoordinatorPasscodes(unittest.IsolatedAsyncioTestCase):

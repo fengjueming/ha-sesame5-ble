@@ -49,6 +49,7 @@
       "cannot_connect": "无法通过蓝牙连接到 Sesame 设备。请确保设备在蓝牙信号覆盖范围内。",
       "invalid_auth": "身份认证失败，请检查输入的 Secret Key 或二维码是否属于此设备。",
       "invalid_key_format": "未识别的密钥格式，请提供正确的 Sesame 二维码 URL 或 16 字节密钥。",
+      "invalid_address": "蓝牙 MAC 地址格式无效（例如 AA:BB:CC:DD:EE:FF）。",
       "device_not_found": "未找到所选设备。"
     },
     "abort": {
@@ -90,19 +91,94 @@
         "name": "旋钮角度"
       },
       "last_operation": {
-        "name": "最后操作方式"
+        "name": "最后操作方式",
+        "state": {
+          "manual_unlock": "门内手动解锁",
+          "manual_lock": "门内手动上锁",
+          "manual_turn": "门内手动旋转",
+          "autolock": "自动上锁",
+          "door_open": "门磁感应门开",
+          "door_close_autolock": "关门自动上锁",
+          "fingerprint_unlock": "门外指纹解锁",
+          "passcode_unlock": "门外密码解锁",
+          "nfc_card_unlock": "门外卡片解锁 (NFC)",
+          "face_unlock": "门外面部识别解锁",
+          "palm_vein_unlock": "门外掌静脉解锁",
+          "touch_lock": "门外按键上锁 (Touch)",
+          "remote_unlock": "遥控器解锁",
+          "remote_lock": "遥控器上锁",
+          "wm2_unlock": "Wi-Fi 网关远程解锁",
+          "wm2_lock": "Wi-Fi 网关远程上锁",
+          "web_unlock": "云端 Web API 解锁",
+          "web_lock": "云端 Web API 上锁",
+          "ble_unlock": "蓝牙/App 解锁",
+          "ble_lock": "蓝牙/App 上锁",
+          "unlocked": "已解锁",
+          "locked": "已上锁",
+          "unknown": "未知操作"
+        }
       },
       "last_operation_time": {
         "name": "最后操作时间"
       },
       "last_unlock_operation": {
-        "name": "最后开锁方式"
+        "name": "最后开锁方式",
+        "state": {
+          "manual_unlock": "门内手动解锁",
+          "manual_lock": "门内手动上锁",
+          "manual_turn": "门内手动旋转",
+          "autolock": "自动上锁",
+          "door_open": "门磁感应门开",
+          "door_close_autolock": "关门自动上锁",
+          "fingerprint_unlock": "门外指纹解锁",
+          "passcode_unlock": "门外密码解锁",
+          "nfc_card_unlock": "门外卡片解锁 (NFC)",
+          "face_unlock": "门外面部识别解锁",
+          "palm_vein_unlock": "门外掌静脉解锁",
+          "touch_lock": "门外按键上锁 (Touch)",
+          "remote_unlock": "遥控器解锁",
+          "remote_lock": "遥控器上锁",
+          "wm2_unlock": "Wi-Fi 网关远程解锁",
+          "wm2_lock": "Wi-Fi 网关远程上锁",
+          "web_unlock": "云端 Web API 解锁",
+          "web_lock": "云端 Web API 上锁",
+          "ble_unlock": "蓝牙/App 解锁",
+          "ble_lock": "蓝牙/App 上锁",
+          "unlocked": "已解锁",
+          "locked": "已上锁",
+          "unknown": "未知操作"
+        }
       },
       "last_unlock_time": {
         "name": "最后开锁时间"
       },
       "last_lock_operation": {
-        "name": "最后关锁方式"
+        "name": "最后关锁方式",
+        "state": {
+          "manual_unlock": "门内手动解锁",
+          "manual_lock": "门内手动上锁",
+          "manual_turn": "门内手动旋转",
+          "autolock": "自动上锁",
+          "door_open": "门磁感应门开",
+          "door_close_autolock": "关门自动上锁",
+          "fingerprint_unlock": "门外指纹解锁",
+          "passcode_unlock": "门外密码解锁",
+          "nfc_card_unlock": "门外卡片解锁 (NFC)",
+          "face_unlock": "门外面部识别解锁",
+          "palm_vein_unlock": "门外掌静脉解锁",
+          "touch_lock": "门外按键上锁 (Touch)",
+          "remote_unlock": "遥控器解锁",
+          "remote_lock": "遥控器上锁",
+          "wm2_unlock": "Wi-Fi 网关远程解锁",
+          "wm2_lock": "Wi-Fi 网关远程上锁",
+          "web_unlock": "云端 Web API 解锁",
+          "web_lock": "云端 Web API 上锁",
+          "ble_unlock": "蓝牙/App 解锁",
+          "ble_lock": "蓝牙/App 上锁",
+          "unlocked": "已解锁",
+          "locked": "已上锁",
+          "unknown": "未知操作"
+        }
       },
       "last_lock_time": {
         "name": "最后关锁时间"
@@ -198,7 +274,7 @@
     },
     "click": {
       "name": "点击 Bot",
-      "description": "触发 Sesame Bot（Bot 2 / Bot 3）的一次点击。若指定 index，则改为执行对应的预设脚本槽，而非普通点击。",
+      "description": "运行 Sesame Bot（Bot 2 / Bot 3）预设的脚本槽。不指定 index 时默认执行槽位 0。",
       "fields": {
         "device_id": {
           "name": "设备",
@@ -210,7 +286,7 @@
         },
         "index": {
           "name": "脚本槽编号",
-          "description": "要执行的预设脚本槽编号（0-9），对应 Sesame App 中的设置。留空则执行普通点击。"
+          "description": "Sesame App 中预设脚本槽的编号（0-9）。不填默认为 0。"
         }
       }
     }
@@ -231,6 +307,56 @@
       "options": {
         "manual": "手动输入蓝牙 MAC 地址..."
       }
+    }
+  },
+  "exceptions": {
+    "read_only_lock": {
+      "message": "Sesame 5 当前处于只读模式，已禁止远程施锁操作。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "read_only_unlock": {
+      "message": "Sesame 5 当前处于只读模式，已禁止远程解锁操作。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "read_only_operation": {
+      "message": "Sesame 5 当前处于只读模式，已禁止远程操作。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "read_only_add_passcode": {
+      "message": "Sesame 键盘当前处于只读模式，已禁止修改密码。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "read_only_delete_passcode": {
+      "message": "Sesame 键盘当前处于只读模式，已禁止删除密码。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "invalid_duration": {
+      "message": "临时密码有效时长不能为负数。"
+    },
+    "missing_delete_target": {
+      "message": "请提供要删除的密码名称 (name) 或密码数字 (passcode)。"
+    },
+    "passcode_missing_id": {
+      "message": "密码 {name} 缺少内部标识，无法删除。"
+    },
+    "passcode_not_found": {
+      "message": "未找到名称为 {name} 的密码记录。"
+    },
+    "target_not_keypad": {
+      "message": "目标设备不是 Sesame 密码键盘 / Touch 设备。"
+    },
+    "multiple_keypads_unspecified": {
+      "message": "已配置多个 Sesame 键盘设备，请在调用中指定 device_id 或 address。"
+    },
+    "keypad_not_found": {
+      "message": "未找到目标 Sesame 键盘设备，请在服务调用中指定 device_id 或 address。"
+    },
+    "read_only_click": {
+      "message": "Sesame Bot 当前处于只读模式，已禁止远程点击操作。如需操作，请在集成选项中关闭只读模式。"
+    },
+    "bot_not_found": {
+      "message": "未找到目标 Sesame Bot 设备，请在服务调用中指定 device_id、entity_id 或 address。"
+    },
+    "target_not_bot": {
+      "message": "目标设备不是 Sesame Bot 设备。"
+    },
+    "multiple_bots_unspecified": {
+      "message": "已配置多个 Sesame Bot 设备，请在调用中指定 device_id、entity_id 或 address。"
     }
   }
 }

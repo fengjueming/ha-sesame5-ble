@@ -49,6 +49,7 @@
       "cannot_connect": "Bluetooth経由でSesameデバイスに接続できませんでした。通信範囲内にあるか確認してください。",
       "invalid_auth": "認証に失敗しました。シークレットキーまたはQRコードが正しいか確認してください。",
       "invalid_key_format": "無効なキー形式です。有効なQRコードURLまたは16バイトキーを入力してください。",
+      "invalid_address": "Bluetooth MAC アドレスの形式が正しくありません（例: AA:BB:CC:DD:EE:FF）。",
       "device_not_found": "選択されたデバイスが見つかりませんでした。"
     },
     "abort": {
@@ -90,19 +91,94 @@
         "name": "サムターン角度"
       },
       "last_operation": {
-        "name": "最終操作方法"
+        "name": "最終操作方法",
+        "state": {
+          "manual_unlock": "手動解錠",
+          "manual_lock": "手動施錠",
+          "manual_turn": "手動サムターン操作",
+          "autolock": "オートロック",
+          "door_open": "ドア開放（オープンセンサー）",
+          "door_close_autolock": "ドア閉鎖オートロック",
+          "fingerprint_unlock": "指紋解錠",
+          "passcode_unlock": "暗証番号解錠",
+          "nfc_card_unlock": "NFC カード解錠",
+          "face_unlock": "顔認証解錠",
+          "palm_vein_unlock": "手のひら静脈解錠",
+          "touch_lock": "タッチ施錠",
+          "remote_unlock": "リモート解錠",
+          "remote_lock": "リモート施錠",
+          "wm2_unlock": "Wi-Fi モジュール遠隔解錠",
+          "wm2_lock": "Wi-Fi モジュール遠隔施錠",
+          "web_unlock": "クラウド Web API 解錠",
+          "web_lock": "クラウド Web API 施錠",
+          "ble_unlock": "Bluetooth / アプリ解錠",
+          "ble_lock": "Bluetooth / アプリ施錠",
+          "unlocked": "解錠",
+          "locked": "施錠",
+          "unknown": "不明な操作"
+        }
       },
       "last_operation_time": {
         "name": "最終操作時刻"
       },
       "last_unlock_operation": {
-        "name": "最終解錠方法"
+        "name": "最終解錠方法",
+        "state": {
+          "manual_unlock": "手動解錠",
+          "manual_lock": "手動施錠",
+          "manual_turn": "手動サムターン操作",
+          "autolock": "オートロック",
+          "door_open": "ドア開放（オープンセンサー）",
+          "door_close_autolock": "ドア閉鎖オートロック",
+          "fingerprint_unlock": "指紋解錠",
+          "passcode_unlock": "暗証番号解錠",
+          "nfc_card_unlock": "NFC カード解錠",
+          "face_unlock": "顔認証解錠",
+          "palm_vein_unlock": "手のひら静脈解錠",
+          "touch_lock": "タッチ施錠",
+          "remote_unlock": "リモート解錠",
+          "remote_lock": "リモート施錠",
+          "wm2_unlock": "Wi-Fi モジュール遠隔解錠",
+          "wm2_lock": "Wi-Fi モジュール遠隔施錠",
+          "web_unlock": "クラウド Web API 解錠",
+          "web_lock": "クラウド Web API 施錠",
+          "ble_unlock": "Bluetooth / アプリ解錠",
+          "ble_lock": "Bluetooth / アプリ施錠",
+          "unlocked": "解錠",
+          "locked": "施錠",
+          "unknown": "不明な操作"
+        }
       },
       "last_unlock_time": {
         "name": "最終解錠時刻"
       },
       "last_lock_operation": {
-        "name": "最終施錠方法"
+        "name": "最終施錠方法",
+        "state": {
+          "manual_unlock": "手動解錠",
+          "manual_lock": "手動施錠",
+          "manual_turn": "手動サムターン操作",
+          "autolock": "オートロック",
+          "door_open": "ドア開放（オープンセンサー）",
+          "door_close_autolock": "ドア閉鎖オートロック",
+          "fingerprint_unlock": "指紋解錠",
+          "passcode_unlock": "暗証番号解錠",
+          "nfc_card_unlock": "NFC カード解錠",
+          "face_unlock": "顔認証解錠",
+          "palm_vein_unlock": "手のひら静脈解錠",
+          "touch_lock": "タッチ施錠",
+          "remote_unlock": "リモート解錠",
+          "remote_lock": "リモート施錠",
+          "wm2_unlock": "Wi-Fi モジュール遠隔解錠",
+          "wm2_lock": "Wi-Fi モジュール遠隔施錠",
+          "web_unlock": "クラウド Web API 解錠",
+          "web_lock": "クラウド Web API 施錠",
+          "ble_unlock": "Bluetooth / アプリ解錠",
+          "ble_lock": "Bluetooth / アプリ施錠",
+          "unlocked": "解錠",
+          "locked": "施錠",
+          "unknown": "不明な操作"
+        }
       },
       "last_lock_time": {
         "name": "最終施錠時刻"
@@ -198,7 +274,7 @@
     },
     "click": {
       "name": "Bot をクリック",
-      "description": "Sesame Bot（Bot 2 / Bot 3）のクリックを実行します。index を指定すると、単純なクリックの代わりに指定したスクリプトスロットを実行します。",
+      "description": "Sesame Bot（Bot 2 / Bot 3）に設定された脚本スロットを実行します。index を省略するとスロット 0 が実行されます。",
       "fields": {
         "device_id": {
           "name": "デバイス",
@@ -210,7 +286,7 @@
         },
         "index": {
           "name": "スクリプトスロット番号",
-          "description": "Sesame アプリで設定した、実行するスクリプトスロットの番号（0〜9）。空欄の場合は単純なクリックを実行します。"
+          "description": "Sesame アプリで設定した脚本スロットの番号（0-9）。省略時は 0。"
         }
       }
     }
@@ -231,6 +307,56 @@
       "options": {
         "manual": "Bluetooth MAC アドレスを手動入力..."
       }
+    }
+  },
+  "exceptions": {
+    "read_only_lock": {
+      "message": "Sesame 5 は読み取り専用モードのため、リモート施錠は無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "read_only_unlock": {
+      "message": "Sesame 5 は読み取り専用モードのため、リモート解錠は無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "read_only_operation": {
+      "message": "Sesame 5 は読み取り専用モードのため、リモート操作は無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "read_only_add_passcode": {
+      "message": "Sesame キーパッドは読み取り専用モードのため、暗証番号の変更は無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "read_only_delete_passcode": {
+      "message": "Sesame キーパッドは読み取り専用モードのため、暗証番号の削除は無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "invalid_duration": {
+      "message": "一時暗証番号の有効期間に負の値は指定できません。"
+    },
+    "missing_delete_target": {
+      "message": "削除する暗証番号名（name）または暗証番号（passcode）を指定してください。"
+    },
+    "passcode_missing_id": {
+      "message": "暗証番号 {name} に内部識別子がないため削除できません。"
+    },
+    "passcode_not_found": {
+      "message": "{name} に一致する暗証番号が見つかりません。"
+    },
+    "target_not_keypad": {
+      "message": "指定されたデバイスは Sesame キーパッド / Touch デバイスではありません。"
+    },
+    "multiple_keypads_unspecified": {
+      "message": "複数の Sesame キーパッドが設定されています。device_id または address を指定してください。"
+    },
+    "keypad_not_found": {
+      "message": "対象の Sesame キーパッドが見つかりません。device_id または address を指定してください。"
+    },
+    "read_only_click": {
+      "message": "Sesame Bot は読み取り専用モードのため、リモートクリックは無効です。操作するには統合オプションで読み取り専用モードをオフにしてください。"
+    },
+    "bot_not_found": {
+      "message": "対象の Sesame Bot が見つかりません。device_id、entity_id または address を指定してください。"
+    },
+    "target_not_bot": {
+      "message": "指定されたデバイスは Sesame Bot デバイスではありません。"
+    },
+    "multiple_bots_unspecified": {
+      "message": "複数の Sesame Bot が設定されています。device_id、entity_id または address を指定してください。"
     }
   }
 }
