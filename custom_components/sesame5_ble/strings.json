@@ -49,6 +49,7 @@
       "cannot_connect": "Failed to connect to Sesame device via Bluetooth. Please ensure the device is within range.",
       "invalid_auth": "Authentication failed. Please verify that your Secret Key or QR Code matches this device.",
       "invalid_key_format": "Unrecognized key format. Please provide a valid Sesame QR code URL or 16-byte key.",
+      "invalid_address": "Invalid Bluetooth MAC address format (e.g. AA:BB:CC:DD:EE:FF).",
       "device_not_found": "Selected device was not found."
     },
     "abort": {
@@ -90,19 +91,94 @@
         "name": "Angle"
       },
       "last_operation": {
-        "name": "Last Operation"
+        "name": "Last Operation",
+        "state": {
+          "manual_unlock": "Manual inside unlock",
+          "manual_lock": "Manual inside lock",
+          "manual_turn": "Manual thumbturn",
+          "autolock": "Auto-lock",
+          "door_open": "Door opened (Open Sensor)",
+          "door_close_autolock": "Auto-lock on door close",
+          "fingerprint_unlock": "Fingerprint unlock",
+          "passcode_unlock": "Passcode unlock",
+          "nfc_card_unlock": "NFC card unlock",
+          "face_unlock": "Face recognition unlock",
+          "palm_vein_unlock": "Palm vein unlock",
+          "touch_lock": "Keypad touch lock",
+          "remote_unlock": "Remote unlock",
+          "remote_lock": "Remote lock",
+          "wm2_unlock": "Wi-Fi Module remote unlock",
+          "wm2_lock": "Wi-Fi Module remote lock",
+          "web_unlock": "Cloud Web API unlock",
+          "web_lock": "Cloud Web API lock",
+          "ble_unlock": "Bluetooth/App unlock",
+          "ble_lock": "Bluetooth/App lock",
+          "unlocked": "Unlocked",
+          "locked": "Locked",
+          "unknown": "Unknown operation"
+        }
       },
       "last_operation_time": {
         "name": "Last Operation Time"
       },
       "last_unlock_operation": {
-        "name": "Last Unlock Operation"
+        "name": "Last Unlock Operation",
+        "state": {
+          "manual_unlock": "Manual inside unlock",
+          "manual_lock": "Manual inside lock",
+          "manual_turn": "Manual thumbturn",
+          "autolock": "Auto-lock",
+          "door_open": "Door opened (Open Sensor)",
+          "door_close_autolock": "Auto-lock on door close",
+          "fingerprint_unlock": "Fingerprint unlock",
+          "passcode_unlock": "Passcode unlock",
+          "nfc_card_unlock": "NFC card unlock",
+          "face_unlock": "Face recognition unlock",
+          "palm_vein_unlock": "Palm vein unlock",
+          "touch_lock": "Keypad touch lock",
+          "remote_unlock": "Remote unlock",
+          "remote_lock": "Remote lock",
+          "wm2_unlock": "Wi-Fi Module remote unlock",
+          "wm2_lock": "Wi-Fi Module remote lock",
+          "web_unlock": "Cloud Web API unlock",
+          "web_lock": "Cloud Web API lock",
+          "ble_unlock": "Bluetooth/App unlock",
+          "ble_lock": "Bluetooth/App lock",
+          "unlocked": "Unlocked",
+          "locked": "Locked",
+          "unknown": "Unknown operation"
+        }
       },
       "last_unlock_time": {
         "name": "Last Unlock Time"
       },
       "last_lock_operation": {
-        "name": "Last Lock Operation"
+        "name": "Last Lock Operation",
+        "state": {
+          "manual_unlock": "Manual inside unlock",
+          "manual_lock": "Manual inside lock",
+          "manual_turn": "Manual thumbturn",
+          "autolock": "Auto-lock",
+          "door_open": "Door opened (Open Sensor)",
+          "door_close_autolock": "Auto-lock on door close",
+          "fingerprint_unlock": "Fingerprint unlock",
+          "passcode_unlock": "Passcode unlock",
+          "nfc_card_unlock": "NFC card unlock",
+          "face_unlock": "Face recognition unlock",
+          "palm_vein_unlock": "Palm vein unlock",
+          "touch_lock": "Keypad touch lock",
+          "remote_unlock": "Remote unlock",
+          "remote_lock": "Remote lock",
+          "wm2_unlock": "Wi-Fi Module remote unlock",
+          "wm2_lock": "Wi-Fi Module remote lock",
+          "web_unlock": "Cloud Web API unlock",
+          "web_lock": "Cloud Web API lock",
+          "ble_unlock": "Bluetooth/App unlock",
+          "ble_lock": "Bluetooth/App lock",
+          "unlocked": "Unlocked",
+          "locked": "Locked",
+          "unknown": "Unknown operation"
+        }
       },
       "last_lock_time": {
         "name": "Last Lock Time"
@@ -213,6 +289,44 @@
       "options": {
         "manual": "Enter Bluetooth MAC manually..."
       }
+    }
+  },
+  "exceptions": {
+    "read_only_lock": {
+      "message": "Sesame 5 is in read-only mode; remote lock is disabled. Disable read-only mode in the integration options to operate."
+    },
+    "read_only_unlock": {
+      "message": "Sesame 5 is in read-only mode; remote unlock is disabled. Disable read-only mode in the integration options to operate."
+    },
+    "read_only_operation": {
+      "message": "Sesame 5 is in read-only mode; remote operation is disabled. Disable read-only mode in the integration options to operate."
+    },
+    "read_only_add_passcode": {
+      "message": "Sesame keypad is in read-only mode; modifying passcodes is disabled. Disable read-only mode in the integration options to operate."
+    },
+    "read_only_delete_passcode": {
+      "message": "Sesame keypad is in read-only mode; deleting passcodes is disabled. Disable read-only mode in the integration options to operate."
+    },
+    "invalid_duration": {
+      "message": "Passcode validity duration cannot be negative."
+    },
+    "missing_delete_target": {
+      "message": "Please provide either a passcode name (name) or PIN digits (passcode) to delete."
+    },
+    "passcode_missing_id": {
+      "message": "Passcode '{name}' is missing its internal identifier and cannot be deleted."
+    },
+    "passcode_not_found": {
+      "message": "No passcode record found matching name '{name}'."
+    },
+    "target_not_keypad": {
+      "message": "Target device is not a Sesame keypad/touch device."
+    },
+    "multiple_keypads_unspecified": {
+      "message": "Multiple Sesame keypads are configured; please specify device_id or address."
+    },
+    "keypad_not_found": {
+      "message": "Target Sesame keypad not found; please specify device_id or address."
     }
   }
 }

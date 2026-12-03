@@ -59,16 +59,46 @@ for mod in [
 sys.modules["homeassistant.const"].CONF_ADDRESS = "address"
 
 
+from enum import Enum
+
+class MockCoreState(str, Enum):
+    not_running = "NOT_RUNNING"
+    starting = "STARTING"
+    running = "RUNNING"
+    stopping = "STOPPING"
+
+
+sys.modules["homeassistant.core"].CoreState = MockCoreState
+
+
 class MockHomeAssistantError(Exception):
-    pass
+    def __init__(
+        self,
+        *args,
+        translation_domain=None,
+        translation_key=None,
+        translation_placeholders=None,
+    ):
+        if not args and translation_key and translation_domain:
+            self.generate_message = True
+            args = (translation_key,)
+        super().__init__(*args)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
 
 
 class MockConfigEntryNotReady(Exception):
     pass
 
 
+class MockUpdateFailed(Exception):
+    pass
+
+
 sys.modules["homeassistant.exceptions"].HomeAssistantError = MockHomeAssistantError
 sys.modules["homeassistant.exceptions"].ConfigEntryNotReady = MockConfigEntryNotReady
+sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed = MockUpdateFailed
 
 
 class MockDataUpdateCoordinator:
@@ -79,12 +109,21 @@ class MockDataUpdateCoordinator:
         self.config_entry = config_entry
         self.update_interval = update_interval
         self.data = None
+        self.last_update_success = True
 
     def __class_getitem__(cls, item):
         return cls
 
     def async_set_updated_data(self, data):
         self.data = data
+        self.last_update_success = True
+
+    async def async_refresh(self):
+        try:
+            self.data = await self._async_update_data()
+            self.last_update_success = True
+        except Exception:
+            self.last_update_success = False
 
     async def async_config_entry_first_refresh(self):
         return None

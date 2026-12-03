@@ -79,7 +79,7 @@ class Sesame5DoorBinarySensor(CoordinatorEntity[Sesame5Coordinator], RestoreEnti
     async def async_added_to_hass(self) -> None:
         """Restore previous door state after Home Assistant restart and synchronize visibility."""
         await super().async_added_to_hass()
-        if self.coordinator.data and self.coordinator.data.door_open is None:
+        if self.coordinator.data is None or self.coordinator.data.door_open is None:
             last_state = await self.async_get_last_state()
             if last_state and last_state.state in ("on", "off"):
                 self.coordinator.device.set_door_open(last_state.state == "on")

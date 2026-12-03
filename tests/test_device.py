@@ -105,8 +105,9 @@ class TestSesame5Device(unittest.IsolatedAsyncioTestCase):
         fp_payload = struct.pack("<BiBI7sBB16s", 0, 109, 2, 1731580000, b"\x00" * 7, 0, 1, b"\x11" * 16)
         fp_record = Sesame5HistoryRecord(fp_payload)
         self.device._process_history_record(fp_record)
-        self.assertEqual(self.device.history.description_zh, "门外指纹解锁")
-        self.assertEqual(self.device.last_unlock_history.description_zh, "门外指纹解锁")
+        self.assertEqual(self.device.history.description, "Fingerprint unlock")
+        self.assertEqual(self.device.last_unlock_history.description, "Fingerprint unlock")
+        self.assertEqual(self.device.history.operation_key, "fingerprint_unlock")
         self.assertIsNone(self.device.last_lock_history)
 
         # 1. Simulate receiving an Open Sensor door-opening event (0x5A)
@@ -120,9 +121,9 @@ class TestSesame5Device(unittest.IsolatedAsyncioTestCase):
             # Door sensor must update door state to open
             self.assertTrue(self.device.door_open)
             # BUT _history & _last_unlock_history must NOT be overwritten by door-opening event!
-            self.assertEqual(self.device.history.description_zh, "门外指纹解锁")
+            self.assertEqual(self.device.history.description, "Fingerprint unlock")
             self.assertEqual(self.device.history.source, "outside")
-            self.assertEqual(self.device.last_unlock_history.description_zh, "门外指纹解锁")
+            self.assertEqual(self.device.last_unlock_history.description, "Fingerprint unlock")
             self.assertIsNone(self.device.last_lock_history)
 
         # 2. Simulate receiving an Open Sensor door-closing auto-lock event (0x5B)
@@ -134,11 +135,11 @@ class TestSesame5Device(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(record_close)
             # Door sensor updates door state to closed
             self.assertFalse(self.device.door_open)
-            # "关门自动上锁" IS a lock operation -> updates last_operation AND last_lock_operation
-            self.assertEqual(self.device.history.description_zh, "关门自动上锁")
-            self.assertEqual(self.device.last_lock_history.description_zh, "关门自动上锁")
+            # Door-close auto-lock IS a lock operation -> updates last_operation AND last_lock_operation
+            self.assertEqual(self.device.history.description, "Auto-lock on door close")
+            self.assertEqual(self.device.last_lock_history.description, "Auto-lock on door close")
             # BUT last_unlock_history STILL preserves the fingerprint unlock!
-            self.assertEqual(self.device.last_unlock_history.description_zh, "门外指纹解锁")
+            self.assertEqual(self.device.last_unlock_history.description, "Fingerprint unlock")
 
     async def test_lifecycle_disconnect_and_history_clean(self):
         """Test disconnect and history calls do not raise NameError or create lingering tasks."""

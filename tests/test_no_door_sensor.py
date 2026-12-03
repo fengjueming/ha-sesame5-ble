@@ -111,8 +111,8 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data = self.coordinator._current_state
 
         # Verify operations
-        self.assertEqual(last_op_sensor.native_value, "门内手动解锁")
-        self.assertEqual(last_unlock_sensor.native_value, "门内手动解锁")
+        self.assertEqual(last_op_sensor.native_value, "manual_unlock")
+        self.assertEqual(last_unlock_sensor.native_value, "manual_unlock")
         self.assertIsNone(last_lock_sensor.native_value)
         self.assertEqual(last_op_time.native_value, datetime.fromtimestamp(ts_unlock, tz=timezone.utc))
         self.assertEqual(last_unlock_time.native_value, datetime.fromtimestamp(ts_unlock, tz=timezone.utc))
@@ -124,8 +124,8 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
 
         # Lock entity attributes
         attrs = lock.extra_state_attributes
-        self.assertEqual(attrs["last_operation_method"], "门内手动解锁")
-        self.assertEqual(attrs["last_unlock_method"], "门内手动解锁")
+        self.assertEqual(attrs["last_operation_method"], "Manual inside unlock")
+        self.assertEqual(attrs["last_unlock_method"], "Manual inside unlock")
         self.assertIsNone(attrs.get("last_lock_method"))
 
         # 2. Manual Inside Lock (HistoryType.MANUAL_LOCKED = 7)
@@ -136,10 +136,10 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.device._mech_status = Sesame5MechStatus(struct.pack("<HhhB", 3000, 0, 90, 0x12))  # Locked
         self.coordinator.data = self.coordinator._current_state
 
-        self.assertEqual(last_op_sensor.native_value, "门内手动上锁")
-        self.assertEqual(last_lock_sensor.native_value, "门内手动上锁")
+        self.assertEqual(last_op_sensor.native_value, "manual_lock")
+        self.assertEqual(last_lock_sensor.native_value, "manual_lock")
         # Unlock operation is preserved!
-        self.assertEqual(last_unlock_sensor.native_value, "门内手动解锁")
+        self.assertEqual(last_unlock_sensor.native_value, "manual_unlock")
         self.assertEqual(last_lock_time.native_value, datetime.fromtimestamp(ts_lock, tz=timezone.utc))
         self.assertEqual(last_unlock_time.native_value, datetime.fromtimestamp(ts_unlock, tz=timezone.utc))
 
@@ -151,7 +151,7 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         """Test timer-based auto-lock (HistoryType.AUTOLOCK = 6) operates correctly without door sensor.
 
         Sesame locks support timed auto-lock (e.g. lock after 10s) even when NO door sensor is installed.
-        It must report '自动上锁' and NOT '关门自动上锁'.
+        It must report 'autolock' and NOT 'door_close_autolock'.
         """
         last_op_sensor = Sesame5LastOperationSensor(self.coordinator, self.mock_entry)
         last_unlock_sensor = Sesame5LastUnlockOperationSensor(self.coordinator, self.mock_entry)
@@ -172,7 +172,8 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(autolock_record.is_lock_operation)
         self.assertEqual(autolock_record.action, "lock")
         self.assertEqual(autolock_record.source, "auto")
-        self.assertEqual(autolock_record.description_zh, "自动上锁")
+        self.assertEqual(autolock_record.operation_key, "autolock")
+        self.assertEqual(autolock_record.description, "Auto-lock")
         self.assertIsNone(autolock_record.door_open)
 
         self.device._process_history_record(autolock_record)
@@ -180,9 +181,9 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data = self.coordinator._current_state
 
         # Operations must distinguish timed autolock from open-sensor autolock
-        self.assertEqual(last_op_sensor.native_value, "自动上锁")
-        self.assertEqual(last_lock_sensor.native_value, "自动上锁")
-        self.assertEqual(last_unlock_sensor.native_value, "蓝牙/App 解锁")
+        self.assertEqual(last_op_sensor.native_value, "autolock")
+        self.assertEqual(last_lock_sensor.native_value, "autolock")
+        self.assertEqual(last_unlock_sensor.native_value, "ble_unlock")
 
         # door_open remains None
         self.assertIsNone(door_sensor.is_on)
@@ -201,7 +202,8 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         tag_data = struct.pack("<BB16s", 0, HistoryTagType.FINGERPRINT.value, b"\x22" * 16)
         fp_payload = struct.pack("<BiBI7s", 0, 201, HistoryType.BLE_UNLOCK.value, 1732000200, b"\x00" * 7) + tag_data
         fp_record = Sesame5HistoryRecord(fp_payload)
-        self.assertEqual(fp_record.description_zh, "门外指纹解锁")
+        self.assertEqual(fp_record.operation_key, "fingerprint_unlock")
+        self.assertEqual(fp_record.description, "Fingerprint unlock")
         self.assertEqual(fp_record.source, "outside")
         self.assertIsNone(fp_record.door_open)
 
@@ -209,24 +211,25 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.device._mech_status = Sesame5MechStatus(struct.pack("<HhhB", 3000, 0, 200, 0x14))
         self.coordinator.data = self.coordinator._current_state
 
-        self.assertEqual(last_op_sensor.native_value, "门外指纹解锁")
-        self.assertEqual(last_unlock_sensor.native_value, "门外指纹解锁")
+        self.assertEqual(last_op_sensor.native_value, "fingerprint_unlock")
+        self.assertEqual(last_unlock_sensor.native_value, "fingerprint_unlock")
         self.assertIsNone(last_lock_sensor.native_value)
         self.assertIsNone(door_sensor.is_on)
 
         # 2. BLE/App Lock (HistoryType.BLE_LOCK = 1)
         ble_lock_payload = struct.pack("<BiBI7sB", 0, 202, HistoryType.BLE_LOCK.value, 1732000250, b"\x00" * 7, 0)
         ble_lock_record = Sesame5HistoryRecord(ble_lock_payload)
-        self.assertEqual(ble_lock_record.description_zh, "蓝牙/App 上锁")
+        self.assertEqual(ble_lock_record.operation_key, "ble_lock")
+        self.assertEqual(ble_lock_record.description, "Bluetooth/App lock")
         self.assertIsNone(ble_lock_record.door_open)
 
         self.device._process_history_record(ble_lock_record)
         self.device._mech_status = Sesame5MechStatus(struct.pack("<HhhB", 3000, 0, 90, 0x12))
         self.coordinator.data = self.coordinator._current_state
 
-        self.assertEqual(last_op_sensor.native_value, "蓝牙/App 上锁")
-        self.assertEqual(last_lock_sensor.native_value, "蓝牙/App 上锁")
-        self.assertEqual(last_unlock_sensor.native_value, "门外指纹解锁")  # preserved
+        self.assertEqual(last_op_sensor.native_value, "ble_lock")
+        self.assertEqual(last_lock_sensor.native_value, "ble_lock")
+        self.assertEqual(last_unlock_sensor.native_value, "fingerprint_unlock")  # preserved
         self.assertIsNone(door_sensor.is_on)
 
     def test_subsequent_pairing_of_door_sensor(self):
@@ -251,7 +254,7 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
         self.device._process_history_record(os_open_record)
         self.coordinator.data = self.coordinator._current_state
 
-        # Door binary sensor now becomes True ("on" / 打开)
+        # Door binary sensor now becomes True ("on")
         self.assertTrue(door_sensor.is_on)
         self.assertTrue(self.device.door_open)
 
@@ -262,17 +265,18 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(os_close_record.door_open)
         self.assertTrue(os_close_record.is_lock_operation)  # Closing door with auto-lock IS a lock operation
-        self.assertEqual(os_close_record.description_zh, "关门自动上锁")
+        self.assertEqual(os_close_record.operation_key, "door_close_autolock")
+        self.assertEqual(os_close_record.description, "Auto-lock on door close")
 
         self.device._process_history_record(os_close_record)
         self.device._mech_status = Sesame5MechStatus(struct.pack("<HhhB", 3000, 0, 90, 0x12))
         self.coordinator.data = self.coordinator._current_state
 
-        # Door binary sensor now becomes False ("off" / 关闭)
+        # Door binary sensor now becomes False ("off")
         self.assertFalse(door_sensor.is_on)
         self.assertFalse(self.device.door_open)
-        self.assertEqual(last_op_sensor.native_value, "关门自动上锁")
-        self.assertEqual(last_lock_sensor.native_value, "关门自动上锁")
+        self.assertEqual(last_op_sensor.native_value, "door_close_autolock")
+        self.assertEqual(last_lock_sensor.native_value, "door_close_autolock")
 
     async def test_ha_restart_restoration_without_door_sensor(self):
         """Test HA restart cleanly restores sensors without falsely setting door_open."""
@@ -303,27 +307,27 @@ class TestNoDoorSensorBehavior(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.coordinator.device.door_open)
             self.assertIsNone(door_sensor.is_on)
 
-        # Simulate operation sensors restoring their values
+        # Simulate operation sensors restoring their enum keys
         mock_last_op_state = MagicMock()
-        mock_last_op_state.state = "自动上锁"
+        mock_last_op_state.state = "autolock"
         with patch.object(last_op_sensor, "async_get_last_state", new_callable=AsyncMock) as mock_get_state:
             mock_get_state.return_value = mock_last_op_state
             await last_op_sensor.async_added_to_hass()
-            self.assertEqual(last_op_sensor.native_value, "自动上锁")
+            self.assertEqual(last_op_sensor.native_value, "autolock")
 
         mock_last_unlock_state = MagicMock()
-        mock_last_unlock_state.state = "门内手动解锁"
+        mock_last_unlock_state.state = "manual_unlock"
         with patch.object(last_unlock_sensor, "async_get_last_state", new_callable=AsyncMock) as mock_get_state:
             mock_get_state.return_value = mock_last_unlock_state
             await last_unlock_sensor.async_added_to_hass()
-            self.assertEqual(last_unlock_sensor.native_value, "门内手动解锁")
+            self.assertEqual(last_unlock_sensor.native_value, "manual_unlock")
 
         mock_last_lock_state = MagicMock()
-        mock_last_lock_state.state = "自动上锁"
+        mock_last_lock_state.state = "autolock"
         with patch.object(last_lock_sensor, "async_get_last_state", new_callable=AsyncMock) as mock_get_state:
             mock_get_state.return_value = mock_last_lock_state
             await last_lock_sensor.async_added_to_hass()
-            self.assertEqual(last_lock_sensor.native_value, "自动上锁")
+            self.assertEqual(last_lock_sensor.native_value, "autolock")
 
     async def test_dynamic_visibility_synchronization(self):
         """Test entity registry visibility lifecycle for door sensor."""

@@ -218,6 +218,59 @@ class Sesame5MechSetting:
         return self.lock_position != self.unlock_position
 
 
+OPERATION_KEYS: tuple[str, ...] = (
+    "manual_unlock",
+    "manual_lock",
+    "manual_turn",
+    "autolock",
+    "door_open",
+    "door_close_autolock",
+    "fingerprint_unlock",
+    "passcode_unlock",
+    "nfc_card_unlock",
+    "face_unlock",
+    "palm_vein_unlock",
+    "touch_lock",
+    "remote_unlock",
+    "remote_lock",
+    "wm2_unlock",
+    "wm2_lock",
+    "web_unlock",
+    "web_lock",
+    "ble_unlock",
+    "ble_lock",
+    "unlocked",
+    "locked",
+    "unknown",
+)
+
+_OPERATION_DESCRIPTIONS: dict[str, str] = {
+    "manual_unlock": "Manual inside unlock",
+    "manual_lock": "Manual inside lock",
+    "manual_turn": "Manual thumbturn",
+    "autolock": "Auto-lock",
+    "door_open": "Door opened (Open Sensor)",
+    "door_close_autolock": "Auto-lock on door close",
+    "fingerprint_unlock": "Fingerprint unlock",
+    "passcode_unlock": "Passcode unlock",
+    "nfc_card_unlock": "NFC card unlock",
+    "face_unlock": "Face recognition unlock",
+    "palm_vein_unlock": "Palm vein unlock",
+    "touch_lock": "Keypad touch lock",
+    "remote_unlock": "Remote unlock",
+    "remote_lock": "Remote lock",
+    "wm2_unlock": "Wi-Fi Module remote unlock",
+    "wm2_lock": "Wi-Fi Module remote lock",
+    "web_unlock": "Cloud Web API unlock",
+    "web_lock": "Cloud Web API lock",
+    "ble_unlock": "Bluetooth/App unlock",
+    "ble_lock": "Bluetooth/App lock",
+    "unlocked": "Unlocked",
+    "locked": "Locked",
+    "unknown": "Unknown operation",
+}
+
+
 class Sesame5HistoryRecord:
     """Parsed operation history record from Sesame lock."""
 
@@ -382,61 +435,68 @@ class Sesame5HistoryRecord:
         return "unknown"
 
     @property
-    def description_zh(self) -> str:
-        """Human-readable description in Chinese."""
+    def operation_key(self) -> str:
+        """Return canonical translation key describing this history record."""
         if self.history_type == HistoryType.MANUAL_UNLOCKED:
-            return "门内手动解锁"
+            return "manual_unlock"
         if self.history_type == HistoryType.MANUAL_LOCKED:
-            return "门内手动上锁"
+            return "manual_lock"
         if self.history_type == HistoryType.MANUAL_ELSE:
-            return "门内手动旋转"
+            return "manual_turn"
 
         if self.history_type == HistoryType.AUTOLOCK:
-            return "自动上锁"
+            return "autolock"
 
         if self.history_type == HistoryType.OPEN_SENSOR_OPEN:
-            return "门磁感应门开"
+            return "door_open"
         if self.history_type == HistoryType.OPEN_SENSOR_CLOSE:
-            return "关门自动上锁"
+            return "door_close_autolock"
 
         if self.history_tag_type == HistoryTagType.FINGERPRINT:
-            return "门外指纹解锁"
+            return "fingerprint_unlock"
         if self.history_tag_type == HistoryTagType.PASSWORD:
-            return "门外密码解锁"
+            return "passcode_unlock"
         if self.history_tag_type == HistoryTagType.NFC_CARD:
-            return "门外卡片解锁 (NFC)"
+            return "nfc_card_unlock"
         if self.history_tag_type == HistoryTagType.FACE:
-            return "门外面部识别解锁"
+            return "face_unlock"
         if self.history_tag_type == HistoryTagType.PALM_VEIN:
-            return "门外掌静脉解锁"
+            return "palm_vein_unlock"
         if self.history_tag_type in (HistoryTagType.TOUCH_LOCK, HistoryTagType.TOUCH_PRO_LOCK):
-            return "门外按键上锁 (Touch)"
+            return "touch_lock"
         if self.history_tag_type in (HistoryTagType.REMOTE, HistoryTagType.REMOTE_NANO):
-            return "遥控器解锁" if self.action == "unlock" else "遥控器上锁"
+            return "remote_unlock" if self.action == "unlock" else "remote_lock"
         if self.history_tag_type == HistoryTagType.OPEN_SENSOR:
-            return "关门自动上锁" if self.action == "lock" else "门磁感应门开"
+            return "door_close_autolock" if self.action == "lock" else "door_open"
 
         if self.history_type == HistoryType.WM2_UNLOCK:
-            return "Wi-Fi 网关远程解锁"
+            return "wm2_unlock"
         if self.history_type == HistoryType.WM2_LOCK:
-            return "Wi-Fi 网关远程上锁"
+            return "wm2_lock"
         if self.history_type == HistoryType.WEB_UNLOCK:
-            return "云端 Web API 解锁"
+            return "web_unlock"
         if self.history_type == HistoryType.WEB_LOCK:
-            return "云端 Web API 上锁"
+            return "web_lock"
 
         if self.history_type == HistoryType.BLE_UNLOCK:
-            tag = f" ({self.tag_name})" if self.tag_name else ""
-            return f"蓝牙/App 解锁{tag}"
+            return "ble_unlock"
         if self.history_type == HistoryType.BLE_LOCK:
-            tag = f" ({self.tag_name})" if self.tag_name else ""
-            return f"蓝牙/App 上锁{tag}"
+            return "ble_lock"
 
         if self.action == "unlock":
-            return "已解锁"
+            return "unlocked"
         if self.action == "lock":
-            return "已上锁"
-        return "未知操作"
+            return "locked"
+        return "unknown"
+
+    @property
+    def description(self) -> str:
+        """Human-readable English description for logs and attributes."""
+        key = self.operation_key
+        base = _OPERATION_DESCRIPTIONS.get(key, "Unknown operation")
+        if key in ("ble_unlock", "ble_lock") and self.tag_name:
+            return f"{base} ({self.tag_name})"
+        return base
 
 
 class Sesame5Advertisement:

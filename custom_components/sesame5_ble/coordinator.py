@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.exceptions import HomeAssistantError
@@ -33,6 +34,7 @@ from .const import (
     DEFAULT_LINKED_LOCK,
     DEFAULT_READ_ONLY,
     DEFAULT_REFRESH_INTERVAL,
+    DOMAIN,
     POWER_SAVING_IDLE_TIMEOUT,
     SIGNAL_SESAME_HISTORY_UPDATE,
 )
@@ -83,6 +85,7 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
         self._is_shutting_down = False
         self._reconnect_task: asyncio.Task[None] | None = None
         self._idle_disconnect_unsub: Callable[[], None] | None = None
+        self._last_broadcast_history_key: tuple[int, int] | None = None
 
         super().__init__(
             hass,
@@ -181,21 +184,49 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
         except Exception as err:
             raise UpdateFailed(f"Unable to refresh Sesame 5 state: {err}") from err
         finally:
-            self._schedule_power_saving_disconnect()
+            if self._device.is_connected:
+                self._schedule_power_saving_disconnect()
         return self._current_state
+
+    async def async_startup_refresh(self) -> None:
+        """Perform initial BLE sync in background on HA startup with retry backoff."""
+        delays = (5, 10, 20)
+        for attempt in range(len(delays) + 1):
+            if self._is_shutting_down:
+                return
+            await self.async_refresh()
+            if self.last_update_success:
+                return
+            if self.is_realtime_mode:
+                self._trigger_reconnect()
+                return
+            if attempt < len(delays):
+                delay = delays[attempt]
+                LOGGER.debug(
+                    "[%s] Background startup sync failed; retrying in %ds (attempt %d/%d)",
+                    self.address,
+                    delay,
+                    attempt + 1,
+                    len(delays),
+                )
+                await asyncio.sleep(delay)
 
     def _on_device_update(self) -> None:
         """Callback from device when notification is processed or transport disconnects."""
         self.async_set_updated_data(self._current_state)
-        if self._device.history:
-            try:
-                async_dispatcher_send(
-                    self.hass,
-                    SIGNAL_SESAME_HISTORY_UPDATE,
-                    {"address": self.address, "history": self._device.history},
-                )
-            except Exception:
-                pass
+        if not self._device.is_keypad and self._device.is_ready and self._device.history:
+            hist = self._device.history
+            hist_key = (hist.record_id, hist.timestamp)
+            if hist_key != self._last_broadcast_history_key:
+                self._last_broadcast_history_key = hist_key
+                try:
+                    async_dispatcher_send(
+                        self.hass,
+                        SIGNAL_SESAME_HISTORY_UPDATE,
+                        {"address": self.address, "history": hist},
+                    )
+                except Exception:
+                    pass
 
         # In realtime mode, auto-reconnect if connection drops
         if self.is_realtime_mode and not self._device.is_connected and not self._is_shutting_down:
@@ -257,7 +288,11 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
         def _do_disconnect(now: Any) -> None:
             self._idle_disconnect_unsub = None
             if not self.is_realtime_mode and self._device.is_connected:
-                LOGGER.debug("[%s] Power saving mode: disconnecting after %ds idle timeout", self.address, delay)
+                if getattr(self._device, "is_syncing", False) is True:
+                    LOGGER.debug("[%s] Deferring power-saving disconnect while sync is active", self.address)
+                    self._schedule_power_saving_disconnect(delay=5)
+                    return
+                LOGGER.debug("[%s] Power saving mode: disconnecting after %ss idle timeout", self.address, delay)
                 self._safe_create_task(self._device.disconnect())
 
         def _schedule() -> None:
@@ -315,13 +350,26 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
             lock_address or "unknown",
             history.tag_name or "unknown",
         )
-        self.handle_one_time_unlock(history.tag_name)
+        self.handle_one_time_unlock(history.tag_name, event_timestamp=history.timestamp)
 
-    def handle_one_time_unlock(self, tag_name: str | None = None) -> None:
+    def handle_one_time_unlock(
+        self,
+        tag_name: str | None = None,
+        event_timestamp: int | None = None,
+    ) -> None:
         """Auto-delete any registered one-time passcodes matching the unlock event."""
+        def _is_eligible(info: dict[str, Any]) -> bool:
+            if not info.get("one_time"):
+                return False
+            if event_timestamp is not None and event_timestamp > 0:
+                created_at = info.get("created_at", 0)
+                if created_at and created_at > event_timestamp + 60:
+                    return False
+            return True
+
         to_delete: list[str] = []
         for code, info in list(self._temp_passcodes.items()):
-            if not info.get("one_time"):
+            if not _is_eligible(info):
                 continue
             if tag_name:
                 if info.get("name") == tag_name or code == tag_name:
@@ -334,7 +382,7 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
         # Fallback: if tag_name did not match specific passcode name/code, auto-delete the first active one-time passcode
         if not to_delete and self._temp_passcodes:
             for code, info in list(self._temp_passcodes.items()):
-                if info.get("one_time"):
+                if _is_eligible(info):
                     to_delete.append(code)
                     break
 
@@ -376,7 +424,10 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
     async def lock(self, tag: str | None = None) -> None:
         """Lock the door."""
         if self.read_only:
-            raise HomeAssistantError("Sesame 5 当前处于只读模式，已禁止远程施锁操作。如需操作，请在集成选项中关闭只读模式。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="read_only_lock",
+            )
         try:
             await self._ensure_connected()
             await self._device.lock(tag or self.history_tag)
@@ -386,7 +437,10 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
     async def unlock(self, tag: str | None = None) -> None:
         """Unlock the door."""
         if self.read_only:
-            raise HomeAssistantError("Sesame 5 当前处于只读模式，已禁止远程解锁操作。如需操作，请在集成选项中关闭只读模式。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="read_only_unlock",
+            )
         try:
             await self._ensure_connected()
             await self._device.unlock(tag or self.history_tag)
@@ -396,7 +450,10 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
     async def toggle(self, tag: str | None = None) -> None:
         """Toggle lock state."""
         if self.read_only:
-            raise HomeAssistantError("Sesame 5 当前处于只读模式，已禁止远程操作。如需操作，请在集成选项中关闭只读模式。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="read_only_operation",
+            )
         try:
             await self._ensure_connected()
             await self._device.toggle(tag or self.history_tag)
@@ -412,7 +469,15 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
     ) -> None:
         """Add a permanent, temporary, or one-time passcode to the keypad."""
         if self.read_only:
-            raise HomeAssistantError("Sesame 当前处于只读模式，已禁止修改键盘密码。如需操作，请在集成选项中关闭只读模式。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="read_only_add_passcode",
+            )
+        if duration is not None and duration < 0:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_duration",
+            )
 
         try:
             await self._ensure_connected()
@@ -455,6 +520,7 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
             "name": name,
             "duration": duration,
             "one_time": one_time,
+            "created_at": time.time(),
             "unsub": unsub,
         }
         LOGGER.info(
@@ -496,12 +562,18 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
     ) -> None:
         """Delete a passcode from the keypad by name or PIN digits and cancel timers."""
         if self.read_only:
-            raise HomeAssistantError("Sesame 当前处于只读模式，已禁止删除键盘密码。如需操作，请在集成选项中关闭只读模式。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="read_only_delete_passcode",
+            )
 
         clean_passcode = str(passcode).strip() if passcode is not None else ""
         clean_name = str(name).strip() if name is not None else ""
         if not clean_passcode and not clean_name:
-            raise HomeAssistantError("请提供要删除的密码名称 (name) 或密码数字 (passcode)。")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="missing_delete_target",
+            )
 
         try:
             await self._ensure_connected()
@@ -538,13 +610,21 @@ class Sesame5Coordinator(DataUpdateCoordinator[Sesame5State]):
                         or record.get("passcode")
                     )
                     if not target_to_delete:
-                        raise HomeAssistantError(f"密码 '{lookup_name}' 缺少内部标识，无法删除。")
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="passcode_missing_id",
+                            translation_placeholders={"name": lookup_name},
+                        )
                 else:
                     matched_temp = self._cancel_temp_passcodes(name=lookup_name)
                     if matched_temp:
                         target_to_delete = matched_temp
                     else:
-                        raise HomeAssistantError(f"未找到名称为 '{lookup_name}' 的密码记录。")
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="passcode_not_found",
+                            translation_placeholders={"name": lookup_name},
+                        )
             else:
                 target_to_delete = clean_passcode
 

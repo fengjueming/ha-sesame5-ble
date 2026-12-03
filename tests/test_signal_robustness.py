@@ -71,9 +71,10 @@ class TestSignalRobustness(unittest.IsolatedAsyncioTestCase):
         record = Sesame5HistoryRecord(live_os_close)
         self.device._process_history_record(record)
 
-        self.assertEqual(self.device.history.description_zh, "关门自动上锁")
+        self.assertEqual(self.device.history.operation_key, "door_close_autolock")
+        self.assertEqual(self.device.history.description, "Auto-lock on door close")
         self.assertEqual(self.device.history.action, "lock")
-        self.assertEqual(self.device.last_lock_history.description_zh, "关门自动上锁")
+        self.assertEqual(self.device.last_lock_history.description, "Auto-lock on door close")
         self.assertIsNone(self.device.last_unlock_history)
         self.assertFalse(self.device.door_open)
 

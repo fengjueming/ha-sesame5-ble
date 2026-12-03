@@ -17,6 +17,11 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.service import async_register_admin_service
 
 try:
+    from homeassistant.core import CoreState
+except ImportError:
+    CoreState = None  # type: ignore[misc, assignment]
+
+try:
     from homeassistant.core import SupportsResponse
 
     SUPPORTS_RESPONSE_OPTIONAL = SupportsResponse.OPTIONAL
@@ -66,98 +71,88 @@ def _get_entry_platforms(entry: ConfigEntry) -> list[Platform]:
 
 
 def _get_coordinators_from_call(hass: HomeAssistant, call: ServiceCall) -> list[Sesame5Coordinator]:
-    """Extract Sesame5Coordinator instances from service call targets."""
+    """Extract target keypad Sesame5Coordinator instances from service call targets."""
     target_coordinators: list[Sesame5Coordinator] = []
-    device_id = call.data.get("device_id")
-    address = call.data.get("address")
+    seen_addresses: set[str] = set()
+    matched_non_keypad = False
+
+    def _add_if_keypad(coord: Sesame5Coordinator) -> None:
+        nonlocal matched_non_keypad
+        if not coord.device.is_keypad:
+            matched_non_keypad = True
+            return
+        key = coord.address.upper()
+        if key not in seen_addresses:
+            seen_addresses.add(key)
+            target_coordinators.append(coord)
+
+    raw_device_id = call.data.get("device_id")
+    raw_address = call.data.get("address")
+    address = str(raw_address).strip().lower() if raw_address else ""
 
     if address:
         for entry in hass.config_entries.async_entries(DOMAIN):
             if hasattr(entry, "runtime_data") and entry.runtime_data:
                 coord = entry.runtime_data
-                if coord.address.lower() == address.lower():
-                    target_coordinators.append(coord)
+                if coord.address.strip().lower() == address:
+                    _add_if_keypad(coord)
+        if not target_coordinators and matched_non_keypad:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="target_not_keypad",
+            )
         return target_coordinators
 
-    if device_id:
+    if raw_device_id:
+        device_ids = (
+            [str(d) for d in raw_device_id if d]
+            if isinstance(raw_device_id, (list, tuple, set))
+            else [str(raw_device_id)]
+        )
         dev_reg = dr.async_get(hass)
-        device_entry = dev_reg.async_get(device_id)
-        if device_entry:
-            for config_entry_id in device_entry.config_entries:
-                entry = hass.config_entries.async_get_entry(config_entry_id)
-                if entry and entry.domain == DOMAIN and hasattr(entry, "runtime_data") and entry.runtime_data:
-                    target_coordinators.append(entry.runtime_data)
+        for dev_id in device_ids:
+            device_entry = dev_reg.async_get(dev_id)
+            if device_entry:
+                for config_entry_id in device_entry.config_entries:
+                    entry = hass.config_entries.async_get_entry(config_entry_id)
+                    if entry and entry.domain == DOMAIN and hasattr(entry, "runtime_data") and entry.runtime_data:
+                        _add_if_keypad(entry.runtime_data)
+        if not target_coordinators and matched_non_keypad:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="target_not_keypad",
+            )
         return target_coordinators
 
-    # Fallback: if single keypad exists, use it
-    keypad_coords = []
-    all_coords = []
+    # Fallback: auto-select only when exactly one keypad exists
+    keypad_coords: list[Sesame5Coordinator] = []
     for entry in hass.config_entries.async_entries(DOMAIN):
         if hasattr(entry, "runtime_data") and entry.runtime_data:
             coord = entry.runtime_data
-            all_coords.append(coord)
             if coord.device.is_keypad:
                 keypad_coords.append(coord)
 
     if len(keypad_coords) == 1:
         return keypad_coords
-    if len(all_coords) == 1:
-        return all_coords
+    if len(keypad_coords) > 1:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="multiple_keypads_unspecified",
+        )
+    return []
 
-    return target_coordinators
 
-
-async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> bool:
-    """Set up Sesame 5 BLE from a config entry."""
-    address = entry.data[CONF_ADDRESS]
-    secret_key_hex = entry.data[CONF_SECRET_KEY]
-    history_tag = entry.options.get(
-        CONF_HISTORY_TAG,
-        entry.data.get(CONF_HISTORY_TAG, DEFAULT_HISTORY_TAG),
-    )
-    model_id = entry.data.get(CONF_MODEL_ID)
-
-    try:
-        secret_key_bytes = bytes.fromhex(secret_key_hex)
-    except ValueError as err:
-        LOGGER.error("[%s] Invalid hex secret key in configuration", address)
-        return False
-
-    device = Sesame5Device(
-        address=address,
-        secret_key=secret_key_bytes,
-        hass=hass,
-        history_tag=history_tag,
-        model_id=model_id,
-    )
-
-    coordinator = Sesame5Coordinator(hass, entry, device)
-
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except Exception as err:
-        LOGGER.warning("[%s] Initial connection to Sesame device failed: %s (will retry)", address, err)
-        await coordinator.shutdown()
-        raise ConfigEntryNotReady from err
-
-    coordinator.start_periodic_refresh()
-
-    async def _update_options(hass: HomeAssistant, updated_entry: ConfigEntry) -> None:
-        coordinator.apply_options_update()
-
-    entry.async_on_unload(entry.add_update_listener(_update_options))
-    entry.runtime_data = coordinator
-
-    platforms = _get_entry_platforms(entry)
-    await hass.config_entries.async_forward_entry_setups(entry, platforms)
-
-    # Register keypad services once
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register admin-only keypad services once."""
     if not hass.services.has_service(DOMAIN, SERVICE_ADD_PASSCODE):
 
         async def _handle_add_passcode(call: ServiceCall) -> None:
             coordinators = _get_coordinators_from_call(hass, call)
             if not coordinators:
-                raise HomeAssistantError("未找到目标 Sesame 键盘设备，请在服务调用中指定 device_id 或 address。")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="keypad_not_found",
+                )
 
             passcode = str(call.data[ATTR_PASSCODE]).strip()
             name = str(call.data.get(ATTR_NAME, "HA Temp")).strip()
@@ -179,11 +174,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             _handle_add_passcode,
             schema=vol.Schema(
                 {
-                    vol.Optional("device_id"): cv.string,
+                    vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
                     vol.Optional("address"): cv.string,
                     vol.Required(ATTR_PASSCODE): cv.string,
                     vol.Optional(ATTR_NAME, default="HA Temp"): cv.string,
-                    vol.Optional(ATTR_DURATION): vol.Coerce(int),
+                    vol.Optional(ATTR_DURATION): vol.All(vol.Coerce(int), vol.Range(min=1, max=31536000)),
                     vol.Optional(ATTR_ONE_TIME, default=False): cv.boolean,
                 }
             ),
@@ -194,14 +189,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
         async def _handle_delete_passcode(call: ServiceCall) -> None:
             coordinators = _get_coordinators_from_call(hass, call)
             if not coordinators:
-                raise HomeAssistantError("未找到目标 Sesame 键盘设备，请在服务调用中指定 device_id 或 address。")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="keypad_not_found",
+                )
 
             raw_passcode = call.data.get(ATTR_PASSCODE)
             raw_name = call.data.get(ATTR_NAME)
             target_passcode = str(raw_passcode).strip() if raw_passcode is not None else ""
             target_name = str(raw_name).strip() if raw_name is not None else ""
             if not target_passcode and not target_name:
-                raise HomeAssistantError("请提供要删除的密码名称 (name) 或密码数字 (passcode)。")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="missing_delete_target",
+                )
 
             for coord in coordinators:
                 await coord.async_delete_passcode(
@@ -216,7 +217,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             _handle_delete_passcode,
             schema=vol.Schema(
                 {
-                    vol.Optional("device_id"): cv.string,
+                    vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
                     vol.Optional("address"): cv.string,
                     vol.Optional(ATTR_PASSCODE): cv.string,
                     vol.Optional(ATTR_NAME): cv.string,
@@ -229,7 +230,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
         async def _handle_get_passcodes(call: ServiceCall) -> ServiceResponse:
             coordinators = _get_coordinators_from_call(hass, call)
             if not coordinators:
-                raise HomeAssistantError("未找到目标 Sesame 键盘设备，请在服务调用中指定 device_id 或 address。")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="keypad_not_found",
+                )
 
             results: dict[str, Any] = {}
             for coord in coordinators:
@@ -246,7 +250,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
         kwargs: dict[str, Any] = {
             "schema": vol.Schema(
                 {
-                    vol.Optional("device_id"): cv.string,
+                    vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
                     vol.Optional("address"): cv.string,
                 }
             )
@@ -262,6 +266,71 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             **kwargs,
         )
 
+
+async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> bool:
+    """Set up Sesame 5 BLE from a config entry."""
+    address = entry.data[CONF_ADDRESS]
+    secret_key_hex = entry.data[CONF_SECRET_KEY]
+    history_tag = entry.options.get(
+        CONF_HISTORY_TAG,
+        entry.data.get(CONF_HISTORY_TAG, DEFAULT_HISTORY_TAG),
+    )
+    model_id = entry.data.get(CONF_MODEL_ID)
+
+    try:
+        secret_key_bytes = bytes.fromhex(secret_key_hex)
+    except ValueError:
+        LOGGER.error("[%s] Invalid hex secret key in configuration", address)
+        return False
+
+    device = Sesame5Device(
+        address=address,
+        secret_key=secret_key_bytes,
+        hass=hass,
+        history_tag=history_tag,
+        model_id=model_id,
+    )
+
+    coordinator = Sesame5Coordinator(hass, entry, device)
+    entry.runtime_data = coordinator
+
+    async def _update_options(hass: HomeAssistant, updated_entry: ConfigEntry) -> None:
+        coordinator.apply_options_update()
+
+    entry.async_on_unload(entry.add_update_listener(_update_options))
+
+    is_starting = CoreState is not None and getattr(hass, "state", None) in (
+        CoreState.not_running,
+        CoreState.starting,
+    )
+    if is_starting:
+        # Defer BLE connection & handshake to background so HA bootstrap is never blocked.
+        coordinator.start_periodic_refresh()
+        platforms = _get_entry_platforms(entry)
+        await hass.config_entries.async_forward_entry_setups(entry, platforms)
+        _async_register_services(hass)
+
+        if callable(getattr(type(entry), "async_create_background_task", None)):
+            entry.async_create_background_task(
+                hass,
+                coordinator.async_startup_refresh(),
+                f"sesame5_ble_startup_{address}",
+            )
+        else:
+            coordinator._safe_create_task(coordinator.async_startup_refresh())
+        return True
+
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception as err:
+        LOGGER.warning("[%s] Initial connection to Sesame device failed: %s (will retry)", address, err)
+        await coordinator.shutdown()
+        raise ConfigEntryNotReady from err
+
+    coordinator.start_periodic_refresh()
+    platforms = _get_entry_platforms(entry)
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
+    _async_register_services(hass)
     return True
 
 
@@ -286,5 +355,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> 
             ):
                 if hass.services.has_service(DOMAIN, service_name):
                     hass.services.async_remove(DOMAIN, service_name)
+            if isinstance(getattr(hass, "data", None), dict):
+                hass.data.pop(DOMAIN, None)
 
     return unload_ok
