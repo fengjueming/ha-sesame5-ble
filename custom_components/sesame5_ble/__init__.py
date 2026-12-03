@@ -10,10 +10,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
-from homeassistant.const import CONF_ADDRESS, Platform
+from homeassistant.const import ATTR_ENTITY_ID, CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 
 try:
@@ -75,7 +75,6 @@ def _get_entry_platforms(entry: ConfigEntry) -> list[Platform]:
 def _get_coordinators_from_call(hass: HomeAssistant, call: ServiceCall) -> list[Sesame5Coordinator]:
     """Extract Sesame5Coordinator instances from service call targets."""
     target_coordinators: list[Sesame5Coordinator] = []
-    device_id = call.data.get("device_id")
     address = call.data.get("address")
 
     if address:
@@ -86,14 +85,27 @@ def _get_coordinators_from_call(hass: HomeAssistant, call: ServiceCall) -> list[
                     target_coordinators.append(coord)
         return target_coordinators
 
-    if device_id:
+    device_ids: set[str] = set()
+    if call.data.get("device_id"):
+        device_ids.add(call.data["device_id"])
+
+    entity_ids = call.data.get(ATTR_ENTITY_ID)
+    if entity_ids:
+        ent_reg = er.async_get(hass)
+        for entity_id in entity_ids:
+            entity_entry = ent_reg.async_get(entity_id)
+            if entity_entry and entity_entry.device_id:
+                device_ids.add(entity_entry.device_id)
+
+    if device_ids:
         dev_reg = dr.async_get(hass)
-        device_entry = dev_reg.async_get(device_id)
-        if device_entry:
-            for config_entry_id in device_entry.config_entries:
-                entry = hass.config_entries.async_get_entry(config_entry_id)
-                if entry and entry.domain == DOMAIN and hasattr(entry, "runtime_data") and entry.runtime_data:
-                    target_coordinators.append(entry.runtime_data)
+        for device_id in device_ids:
+            device_entry = dev_reg.async_get(device_id)
+            if device_entry:
+                for config_entry_id in device_entry.config_entries:
+                    entry = hass.config_entries.async_get_entry(config_entry_id)
+                    if entry and entry.domain == DOMAIN and hasattr(entry, "runtime_data") and entry.runtime_data:
+                        target_coordinators.append(entry.runtime_data)
         return target_coordinators
 
     # Fallback: if single keypad exists, use it
@@ -187,6 +199,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             schema=vol.Schema(
                 {
                     vol.Optional("device_id"): cv.string,
+                    vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
                     vol.Optional("address"): cv.string,
                     vol.Required(ATTR_PASSCODE): cv.string,
                     vol.Optional(ATTR_NAME, default="HA Temp"): cv.string,
@@ -224,6 +237,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             schema=vol.Schema(
                 {
                     vol.Optional("device_id"): cv.string,
+                    vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
                     vol.Optional("address"): cv.string,
                     vol.Optional(ATTR_PASSCODE): cv.string,
                     vol.Optional(ATTR_NAME): cv.string,
@@ -254,6 +268,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             "schema": vol.Schema(
                 {
                     vol.Optional("device_id"): cv.string,
+                    vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
                     vol.Optional("address"): cv.string,
                 }
             )
@@ -289,6 +304,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             schema=vol.Schema(
                 {
                     vol.Optional("device_id"): cv.string,
+                    vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
                     vol.Optional("address"): cv.string,
                     vol.Optional(ATTR_INDEX): vol.All(
                         vol.Coerce(int), vol.Range(min=BOT_SCRIPT_INDEX_MIN, max=BOT_SCRIPT_INDEX_MAX)
