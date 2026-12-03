@@ -25,15 +25,20 @@ except ImportError:
 
 from .const import (
     ATTR_DURATION,
+    ATTR_INDEX,
     ATTR_NAME,
     ATTR_ONE_TIME,
     ATTR_PASSCODE,
+    BOT_MODELS,
+    BOT_SCRIPT_INDEX_MAX,
+    BOT_SCRIPT_INDEX_MIN,
     CONF_HISTORY_TAG,
     CONF_MODEL_ID,
     CONF_SECRET_KEY,
     DEFAULT_HISTORY_TAG,
     DOMAIN,
     SERVICE_ADD_PASSCODE,
+    SERVICE_CLICK,
     SERVICE_DELETE_PASSCODE,
     SERVICE_GET_PASSCODES,
     TOUCH_MODELS,
@@ -62,6 +67,8 @@ def _get_entry_platforms(entry: ConfigEntry) -> list[Platform]:
     model_id = entry.data.get(CONF_MODEL_ID)
     if model_id is not None and model_id in TOUCH_MODELS:
         return [Platform.SENSOR, Platform.BINARY_SENSOR]
+    if model_id is not None and model_id in BOT_MODELS:
+        return [Platform.BUTTON, Platform.SENSOR, Platform.BINARY_SENSOR]
     return PLATFORMS
 
 
@@ -262,6 +269,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> b
             **kwargs,
         )
 
+    if not hass.services.has_service(DOMAIN, SERVICE_CLICK):
+
+        async def _handle_click(call: ServiceCall) -> None:
+            coordinators = _get_coordinators_from_call(hass, call)
+            if not coordinators:
+                raise HomeAssistantError("未找到目标 Sesame Bot 设备，请在服务调用中指定 device_id 或 address。")
+
+            index = call.data.get(ATTR_INDEX)
+
+            for coord in coordinators:
+                await coord.click(index=index)
+
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            SERVICE_CLICK,
+            _handle_click,
+            schema=vol.Schema(
+                {
+                    vol.Optional("device_id"): cv.string,
+                    vol.Optional("address"): cv.string,
+                    vol.Optional(ATTR_INDEX): vol.All(
+                        vol.Coerce(int), vol.Range(min=BOT_SCRIPT_INDEX_MIN, max=BOT_SCRIPT_INDEX_MAX)
+                    ),
+                }
+            ),
+        )
+
     return True
 
 
@@ -283,6 +318,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: Sesame5ConfigEntry) -> 
                 SERVICE_ADD_PASSCODE,
                 SERVICE_DELETE_PASSCODE,
                 SERVICE_GET_PASSCODES,
+                SERVICE_CLICK,
             ):
                 if hass.services.has_service(DOMAIN, service_name):
                     hass.services.async_remove(DOMAIN, service_name)

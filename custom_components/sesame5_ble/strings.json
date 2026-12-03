@@ -195,6 +195,24 @@
           "description": "Bluetooth MAC address of the keypad (optional)."
         }
       }
+    },
+    "click": {
+      "name": "Click Bot",
+      "description": "Trigger a Sesame Bot (Bot 2 / Bot 3) click. Optionally run a specific pre-programmed script slot instead of a plain click.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Target Bot device (optional)."
+        },
+        "address": {
+          "name": "Bluetooth MAC Address",
+          "description": "Bluetooth MAC address of the Bot (optional)."
+        },
+        "index": {
+          "name": "Script Slot Index",
+          "description": "Index (0-9) of the pre-programmed script slot to run, as configured in the Sesame app. Leave empty for a plain single click."
+        }
+      }
     }
   },
   "selector": {

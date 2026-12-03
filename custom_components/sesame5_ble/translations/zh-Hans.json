@@ -195,6 +195,24 @@
           "description": "键盘设备的蓝牙 MAC 地址（可选）。"
         }
       }
+    },
+    "click": {
+      "name": "点击 Bot",
+      "description": "触发 Sesame Bot（Bot 2 / Bot 3）的一次点击。若指定 index，则改为执行对应的预设脚本槽，而非普通点击。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "目标 Bot 设备（可选）。"
+        },
+        "address": {
+          "name": "蓝牙 MAC 地址",
+          "description": "Bot 的蓝牙 MAC 地址（可选）。"
+        },
+        "index": {
+          "name": "脚本槽编号",
+          "description": "要执行的预设脚本槽编号（0-9），对应 Sesame App 中的设置。留空则执行普通点击。"
+        }
+      }
     }
   },
   "selector": {
